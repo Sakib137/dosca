@@ -1,0 +1,298 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../app/theme/app_theme.dart';
+import '../view_models/review_confirm_view_model.dart';
+import '../widgets/editable_medicine_card.dart';
+
+/// Screen 2: Review & Confirm Screen (Safety Gate).
+/// Displays editable cards for all extracted medicines, highlights low-confidence
+/// entries in amber/yellow, displays the mandatory safety disclaimer banner,
+/// and saves + schedules daily local notifications on confirmation.
+class ReviewConfirmScreen extends ConsumerWidget {
+  const ReviewConfirmScreen({super.key});
+
+  static const String safetyDisclaimer =
+      'Please verify all doses against your original prescription before saving.';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(reviewConfirmViewModelProvider);
+    final viewModel = ref.read(reviewConfirmViewModelProvider.notifier);
+    final theme = Theme.of(context);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Review & Confirm'),
+        actions: [
+          if (state.croppedImagePath != null)
+            TextButton.icon(
+              onPressed: () =>
+                  _showPrescriptionPreview(context, state.croppedImagePath!),
+              icon: const Icon(Icons.image_outlined, size: 18),
+              label: const Text('View Rx'),
+            ),
+        ],
+      ),
+      body: Column(
+        children: [
+          // Mandatory safety disclaimer banner
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+            decoration: const BoxDecoration(
+              color: AppTheme.lowConfidenceSurface,
+              border: Border(
+                bottom: BorderSide(color: Color(0xFFFDE68A)),
+              ),
+            ),
+            child: const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.health_and_safety_outlined,
+                  size: 20,
+                  color: Color(0xFFB45309),
+                ),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    safetyDisclaimer,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF92400E),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          if (state.errorMessage != null)
+            Container(
+              width: double.infinity,
+              color: const Color(0xFFFEF2F2),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.error_outline,
+                    color: Color(0xFF991B1B),
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      state.errorMessage!,
+                      style: const TextStyle(
+                        color: Color(0xFF991B1B),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      '${state.medicines.length} medicine${state.medicines.length == 1 ? '' : 's'} detected',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (state.lowConfidenceCount > 0) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF3C7),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          '${state.lowConfidenceCount} need review',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF92400E),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 12),
+
+                if (state.medicines.isEmpty)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        children: [
+                          Text(
+                            'No medicines in this list.',
+                            style: theme.textTheme.titleSmall,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Add a medicine manually below or go back to re-crop the prescription.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else
+                  for (var i = 0; i < state.medicines.length; i++) ...[
+                    EditableMedicineCard(
+                      key: ValueKey(state.medicines[i].localId),
+                      index: i,
+                      medicine: state.medicines[i],
+                      onNameChanged: (val) => viewModel.updateName(
+                        state.medicines[i].localId,
+                        val,
+                      ),
+                      onToggleSlot: (slot) => viewModel.toggleSlot(
+                        state.medicines[i].localId,
+                        slot,
+                      ),
+                      onMealRelationChanged: (relation) =>
+                          viewModel.updateMealRelation(
+                            state.medicines[i].localId,
+                            relation,
+                          ),
+                      onDurationChanged: (days) => viewModel.updateDurationDays(
+                        state.medicines[i].localId,
+                        days,
+                      ),
+                      onNotesChanged: (notes) => viewModel.updateNotes(
+                        state.medicines[i].localId,
+                        notes,
+                      ),
+                      onRemove: () => viewModel.removeMedicine(
+                        state.medicines[i].localId,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+
+                OutlinedButton.icon(
+                  onPressed: state.isSaving ? null : viewModel.addBlankMedicine,
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add Missing Medicine'),
+                ),
+              ],
+            ),
+          ),
+
+          // Sticky bottom confirmation bar
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              border: Border(top: BorderSide(color: AppTheme.cardBorder)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Daily reminders: Morning 8:30 AM • Afternoon 2:00 PM • Night 9:30 PM',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    onPressed: state.isSaving
+                        ? null
+                        : () => _handleSave(context, ref),
+                    icon: state.isSaving
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.notifications_active_outlined),
+                    label: Text(
+                      state.isSaving ? 'Saving...' : 'Save & Schedule',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _handleSave(BuildContext context, WidgetRef ref) async {
+    final savedCount = await ref
+        .read(reviewConfirmViewModelProvider.notifier)
+        .saveAndSchedule();
+
+    if (savedCount == null || !context.mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Saved $savedCount medicine${savedCount == 1 ? '' : 's'} and scheduled daily reminders.',
+        ),
+      ),
+    );
+
+    // Return directly to Screen 3 (Home: Today's Reminders).
+    Navigator.of(context).popUntil((route) => route.isFirst);
+  }
+
+  void _showPrescriptionPreview(BuildContext context, String imagePath) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog.fullscreen(
+        backgroundColor: Colors.black,
+        child: Stack(
+          children: [
+            Center(
+              child: InteractiveViewer(
+                minScale: 1,
+                maxScale: 4,
+                child: Image.file(File(imagePath)),
+              ),
+            ),
+            Positioned(
+              top: 12,
+              right: 12,
+              child: SafeArea(
+                child: IconButton.filled(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  icon: const Icon(Icons.close),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

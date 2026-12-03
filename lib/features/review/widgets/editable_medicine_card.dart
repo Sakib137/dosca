@@ -1,0 +1,408 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../../app/theme/app_theme.dart';
+import '../../../data/models/dose_slot.dart';
+import '../../../data/models/extracted_medicine.dart';
+import '../../../data/models/meal_relation.dart';
+
+/// Editable medicine card on the Review & Confirm safety gate.
+/// Highlights its border in amber/yellow whenever `confidence == "low"`.
+class EditableMedicineCard extends StatefulWidget {
+  const EditableMedicineCard({
+    super.key,
+    required this.index,
+    required this.medicine,
+    required this.onNameChanged,
+    required this.onToggleSlot,
+    required this.onMealRelationChanged,
+    required this.onDurationChanged,
+    required this.onNotesChanged,
+    required this.onRemove,
+  });
+
+  final int index;
+  final ExtractedMedicine medicine;
+  final ValueChanged<String> onNameChanged;
+  final ValueChanged<DoseSlot> onToggleSlot;
+  final ValueChanged<MealRelation> onMealRelationChanged;
+  final ValueChanged<int> onDurationChanged;
+  final ValueChanged<String> onNotesChanged;
+  final VoidCallback onRemove;
+
+  @override
+  State<EditableMedicineCard> createState() => _EditableMedicineCardState();
+}
+
+class _EditableMedicineCardState extends State<EditableMedicineCard> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _durationController;
+  late final TextEditingController _notesController;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.medicine.name);
+    _durationController = TextEditingController(
+      text: widget.medicine.durationDays == 0
+          ? ''
+          : widget.medicine.durationDays.toString(),
+    );
+    _notesController = TextEditingController(text: widget.medicine.notes);
+  }
+
+  @override
+  void didUpdateWidget(covariant EditableMedicineCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final expectedDurationText = widget.medicine.durationDays == 0
+        ? ''
+        : widget.medicine.durationDays.toString();
+    if (oldWidget.medicine.durationDays != widget.medicine.durationDays &&
+        _durationController.text != expectedDurationText) {
+      _durationController.text = expectedDurationText;
+    }
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _durationController.dispose();
+    _notesController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final med = widget.medicine;
+    final isLowConfidence = med.isLowConfidence;
+
+    return Card(
+      color: isLowConfidence ? AppTheme.lowConfidenceSurface : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: isLowConfidence
+              ? AppTheme.lowConfidenceBorder
+              : AppTheme.cardBorder,
+          width: isLowConfidence ? 2.2 : 1.0,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Card header: index + confidence indicator + delete button
+            Row(
+              children: [
+                Text(
+                  'Medicine #${widget.index + 1}',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (isLowConfidence)
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF3C7),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: AppTheme.lowConfidenceBorder,
+                        ),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.warning_amber_rounded,
+                            size: 15,
+                            color: Color(0xFFB45309),
+                          ),
+                          SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              'Low confidence — double-check',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF92400E),
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else
+                  const Spacer(),
+                IconButton(
+                  onPressed: widget.onRemove,
+                  tooltip: 'Remove medicine',
+                  icon: const Icon(Icons.delete_outline, size: 20),
+                  color: theme.colorScheme.error,
+                  visualDensity: VisualDensity.compact,
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+
+            // 1. Medicine Name
+            TextField(
+              controller: _nameController,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                labelText: 'Medicine Name',
+                hintText: 'e.g., Napa Extra 500mg',
+              ),
+              onChanged: widget.onNameChanged,
+            ),
+            const SizedBox(height: 14),
+
+            // 2. Dosage Pattern (1+0+1 toggles for Morning / Afternoon / Night)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Dosage Pattern',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: med.hasAtLeastOneDose
+                        ? theme.colorScheme.primaryContainer
+                        : const Color(0xFFFEE2E2),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    med.dosagePattern,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: med.hasAtLeastOneDose
+                          ? theme.colorScheme.onPrimaryContainer
+                          : const Color(0xFF991B1B),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: _DoseSlotToggle(
+                    slot: DoseSlot.morning,
+                    selected: med.morning == 1,
+                    onTap: () => widget.onToggleSlot(DoseSlot.morning),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _DoseSlotToggle(
+                    slot: DoseSlot.afternoon,
+                    selected: med.afternoon == 1,
+                    onTap: () => widget.onToggleSlot(DoseSlot.afternoon),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _DoseSlotToggle(
+                    slot: DoseSlot.night,
+                    selected: med.night == 1,
+                    onTap: () => widget.onToggleSlot(DoseSlot.night),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+
+            // 3. Meal Timing (Before Meal / After Meal / Anytime)
+            Text(
+              'Meal Timing',
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final relation in MealRelation.values)
+                  ChoiceChip(
+                    label: Text(relation.label),
+                    selected: med.mealRelation == relation,
+                    onSelected: (_) => widget.onMealRelationChanged(relation),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+
+            // 4. Duration (days) + Ongoing (চলবে) preset
+            Text(
+              'Duration (days)',
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                SizedBox(
+                  width: 112,
+                  child: TextField(
+                    controller: _durationController,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: const InputDecoration(
+                      hintText: 'Ongoing',
+                      suffixText: 'd',
+                    ),
+                    onChanged: (value) {
+                      final parsed = int.tryParse(value.trim()) ?? 0;
+                      widget.onDurationChanged(parsed);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      _DurationChip(
+                        label: '7d',
+                        selected: med.durationDays == 7,
+                        onTap: () => widget.onDurationChanged(7),
+                      ),
+                      _DurationChip(
+                        label: '14d',
+                        selected: med.durationDays == 14,
+                        onTap: () => widget.onDurationChanged(14),
+                      ),
+                      _DurationChip(
+                        label: '30d',
+                        selected: med.durationDays == 30,
+                        onTap: () => widget.onDurationChanged(30),
+                      ),
+                      _DurationChip(
+                        label: 'চলবে',
+                        selected: med.durationDays == 0,
+                        onTap: () => widget.onDurationChanged(0),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            // 5. Optional Doctor Notes
+            TextField(
+              controller: _notesController,
+              decoration: const InputDecoration(
+                labelText: 'Notes (optional)',
+                hintText: 'e.g., 30 mins before breakfast, 2 tsp',
+              ),
+              onChanged: widget.onNotesChanged,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DoseSlotToggle extends StatelessWidget {
+  const _DoseSlotToggle({
+    required this.slot,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final DoseSlot slot;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Material(
+      color: selected ? colorScheme.primary : const Color(0xFFF8FAFC),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected ? colorScheme.primary : AppTheme.cardBorder,
+            ),
+          ),
+          child: Column(
+            children: [
+              Text(
+                slot.label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? Colors.white : const Color(0xFF334155),
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                selected ? '1 • ${slot.formattedDefaultTime}' : '0 • Off',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: selected
+                      ? Colors.white.withValues(alpha: 0.9)
+                      : const Color(0xFF64748B),
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DurationChip extends StatelessWidget {
+  const _DurationChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      visualDensity: VisualDensity.compact,
+      onSelected: (_) => onTap(),
+    );
+  }
+}
