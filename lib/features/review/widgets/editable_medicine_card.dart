@@ -5,9 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../../app/theme/app_theme.dart';
+import '../../../core/constants/reminder_defaults.dart';
 import '../../../data/models/dose_slot.dart';
 import '../../../data/models/extracted_medicine.dart';
 import '../../../data/models/meal_relation.dart';
+import '../../../data/models/profile.dart';
 
 /// Editable medicine card on the Review & Confirm safety gate.
 /// Highlights its border in amber/yellow whenever `confidence == "low"`.
@@ -16,8 +18,10 @@ class EditableMedicineCard extends StatefulWidget {
     super.key,
     required this.index,
     required this.medicine,
+    required this.activeProfile,
     required this.onNameChanged,
     required this.onToggleSlot,
+    required this.onSlotTimeChanged,
     required this.onMealRelationChanged,
     required this.onDurationChanged,
     required this.onStockCountChanged,
@@ -30,8 +34,10 @@ class EditableMedicineCard extends StatefulWidget {
 
   final int index;
   final ExtractedMedicine medicine;
+  final Profile activeProfile;
   final ValueChanged<String> onNameChanged;
   final ValueChanged<DoseSlot> onToggleSlot;
+  final void Function(DoseSlot slot, int hour, int minute) onSlotTimeChanged;
   final ValueChanged<MealRelation> onMealRelationChanged;
   final ValueChanged<int> onDurationChanged;
   final ValueChanged<int> onStockCountChanged;
@@ -95,6 +101,23 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
     _stockController.dispose();
     _notesController.dispose();
     super.dispose();
+  }
+
+  ({int hour, int minute}) _effectiveTimeFor(DoseSlot slot) {
+    return widget.medicine.customSlotTimes[slot] ??
+        widget.activeProfile.timeForSlot(slot);
+  }
+
+  Future<void> _pickSlotTime(DoseSlot slot) async {
+    final current = _effectiveTimeFor(slot);
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: current.hour, minute: current.minute),
+      helpText: '${slot.label} reminder time',
+    );
+    if (picked != null) {
+      widget.onSlotTimeChanged(slot, picked.hour, picked.minute);
+    }
   }
 
   Future<void> _showPhotoSourceSheet() async {
@@ -267,7 +290,12 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
                   child: _DoseSlotToggle(
                     slot: DoseSlot.morning,
                     selected: med.morning == 1,
+                    timeLabel: ReminderDefaults.formatTimeOfDay(
+                      _effectiveTimeFor(DoseSlot.morning).hour,
+                      _effectiveTimeFor(DoseSlot.morning).minute,
+                    ),
                     onTap: () => widget.onToggleSlot(DoseSlot.morning),
+                    onEditTime: () => _pickSlotTime(DoseSlot.morning),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -275,7 +303,12 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
                   child: _DoseSlotToggle(
                     slot: DoseSlot.afternoon,
                     selected: med.afternoon == 1,
+                    timeLabel: ReminderDefaults.formatTimeOfDay(
+                      _effectiveTimeFor(DoseSlot.afternoon).hour,
+                      _effectiveTimeFor(DoseSlot.afternoon).minute,
+                    ),
                     onTap: () => widget.onToggleSlot(DoseSlot.afternoon),
+                    onEditTime: () => _pickSlotTime(DoseSlot.afternoon),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -283,7 +316,12 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
                   child: _DoseSlotToggle(
                     slot: DoseSlot.night,
                     selected: med.night == 1,
+                    timeLabel: ReminderDefaults.formatTimeOfDay(
+                      _effectiveTimeFor(DoseSlot.night).hour,
+                      _effectiveTimeFor(DoseSlot.night).minute,
+                    ),
                     onTap: () => widget.onToggleSlot(DoseSlot.night),
+                    onEditTime: () => _pickSlotTime(DoseSlot.night),
                   ),
                 ),
               ],
@@ -480,56 +518,90 @@ class _DoseSlotToggle extends StatelessWidget {
   const _DoseSlotToggle({
     required this.slot,
     required this.selected,
+    required this.timeLabel,
     required this.onTap,
+    required this.onEditTime,
   });
 
   final DoseSlot slot;
   final bool selected;
+  final String timeLabel;
   final VoidCallback onTap;
+  final VoidCallback onEditTime;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    return Material(
-      color: selected ? colorScheme.primary : const Color(0xFFF8FAFC),
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-          decoration: BoxDecoration(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Material(
+          color: selected ? colorScheme.primary : const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            onTap: onTap,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: selected ? colorScheme.primary : AppTheme.cardBorder,
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: selected ? colorScheme.primary : AppTheme.cardBorder,
+                ),
+              ),
+              child: Column(
+                children: [
+                  Text(
+                    slot.label,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: selected ? Colors.white : const Color(0xFF334155),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    selected ? '1 • $timeLabel' : '0 • Off',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: selected
+                          ? Colors.white.withValues(alpha: 0.9)
+                          : const Color(0xFF64748B),
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
             ),
           ),
-          child: Column(
-            children: [
-              Text(
-                slot.label,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: selected ? Colors.white : const Color(0xFF334155),
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                selected ? '1 • ${slot.formattedDefaultTime}' : '0 • Off',
-                style: TextStyle(
-                  fontSize: 10.5,
-                  color: selected
-                      ? Colors.white.withValues(alpha: 0.9)
-                      : const Color(0xFF64748B),
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-          ),
         ),
-      ),
+        if (selected) ...[
+          const SizedBox(height: 4),
+          InkWell(
+            onTap: onEditTime,
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 4),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.schedule, size: 12, color: colorScheme.primary),
+                  const SizedBox(width: 3),
+                  Text(
+                    'Set time',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: colorScheme.primary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

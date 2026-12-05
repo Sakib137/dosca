@@ -36,22 +36,51 @@ class InMemoryMedicineStorage implements MedicineStorage {
   }
 
   @override
+  Future<void> updateProfileReminderTimes(Profile profile) async {
+    final id = profile.id;
+    if (id == null) return;
+    for (var i = 0; i < _profileRows.length; i++) {
+      if (_profileRows[i]['id'] == id) {
+        _profileRows[i] = {
+          ..._profileRows[i],
+          'morning_hour': profile.morningHour,
+          'morning_minute': profile.morningMinute,
+          'afternoon_hour': profile.afternoonHour,
+          'afternoon_minute': profile.afternoonMinute,
+          'night_hour': profile.nightHour,
+          'night_minute': profile.nightMinute,
+        };
+      }
+    }
+  }
+
+  @override
   Future<List<({Medicine medicine, List<DoseSchedule> schedules})>>
-  insertMedicinesWithSchedules(List<Medicine> medicines) async {
+  insertMedicinesWithSchedules(
+    List<Medicine> medicines, {
+    List<Map<DoseSlot, ({int hour, int minute})>>? slotTimesPerMedicine,
+  }) async {
     final results = <({Medicine medicine, List<DoseSchedule> schedules})>[];
-    for (final medicine in medicines) {
+    for (var i = 0; i < medicines.length; i++) {
+      final medicine = medicines[i];
+      final customTimes =
+          (slotTimesPerMedicine != null && i < slotTimesPerMedicine.length)
+          ? slotTimesPerMedicine[i]
+          : const <DoseSlot, ({int hour, int minute})>{};
+
       final id = _nextMedicineId++;
       final savedMed = Medicine.fromMap({...medicine.toMap(), 'id': id});
       _medicineRows.add(savedMed.toMap());
 
       final savedSchedules = <DoseSchedule>[];
       for (final slot in savedMed.activeSlots) {
+        final slotTime = customTimes[slot];
         final schedule = DoseSchedule(
           id: _nextScheduleId++,
           medicineId: id,
           slot: slot,
-          hour: slot.defaultHour,
-          minute: slot.defaultMinute,
+          hour: slotTime?.hour ?? slot.defaultHour,
+          minute: slotTime?.minute ?? slot.defaultMinute,
           notificationId: ReminderDefaults.notificationIdFor(id, slot),
         );
         final roundTripped = DoseSchedule.fromMap(schedule.toMap());
@@ -61,6 +90,77 @@ class InMemoryMedicineStorage implements MedicineStorage {
       results.add((medicine: savedMed, schedules: savedSchedules));
     }
     return results;
+  }
+
+  @override
+  Future<({Medicine medicine, DoseSchedule schedule})?> updateMedicineSlotTime({
+    required int medicineId,
+    required DoseSlot slot,
+    required int hour,
+    required int minute,
+  }) async {
+    final medicine = await getMedicineById(medicineId);
+    if (medicine == null) return null;
+
+    for (var i = 0; i < _scheduleRows.length; i++) {
+      if (_scheduleRows[i]['medicine_id'] == medicineId &&
+          _scheduleRows[i]['slot'] == slot.dbValue) {
+        _scheduleRows[i] = {
+          ..._scheduleRows[i],
+          'hour': hour,
+          'minute': minute,
+        };
+        return (
+          medicine: medicine,
+          schedule: DoseSchedule.fromMap(_scheduleRows[i]),
+        );
+      }
+    }
+
+    final created = DoseSchedule(
+      id: _nextScheduleId++,
+      medicineId: medicineId,
+      slot: slot,
+      hour: hour,
+      minute: minute,
+      notificationId: ReminderDefaults.notificationIdFor(medicineId, slot),
+    );
+    _scheduleRows.add(created.toMap());
+    return (medicine: medicine, schedule: created);
+  }
+
+  @override
+  Future<List<({Medicine medicine, DoseSchedule schedule})>>
+  updateProfileActiveSlotTimes({
+    required int profileId,
+    required Map<DoseSlot, ({int hour, int minute})> timesBySlot,
+  }) async {
+    final activeMeds = await getActiveMedicines(profileId: profileId);
+    final medById = <int, Medicine>{
+      for (final med in activeMeds)
+        if (med.id != null) med.id!: med,
+    };
+
+    final updated = <({Medicine medicine, DoseSchedule schedule})>[];
+    for (var i = 0; i < _scheduleRows.length; i++) {
+      final medId = _scheduleRows[i]['medicine_id'] as int;
+      final medicine = medById[medId];
+      if (medicine == null) continue;
+      final slot = DoseSlot.fromDbValue(_scheduleRows[i]['slot'] as String);
+      final newTime = timesBySlot[slot];
+      if (newTime == null) continue;
+
+      _scheduleRows[i] = {
+        ..._scheduleRows[i],
+        'hour': newTime.hour,
+        'minute': newTime.minute,
+      };
+      updated.add((
+        medicine: medicine,
+        schedule: DoseSchedule.fromMap(_scheduleRows[i]),
+      ));
+    }
+    return updated;
   }
 
   @override

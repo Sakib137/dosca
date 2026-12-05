@@ -13,8 +13,26 @@ abstract interface class MedicineStorage {
 
   Future<Profile> insertProfile(Profile profile);
 
+  Future<void> updateProfileReminderTimes(Profile profile);
+
   Future<List<({Medicine medicine, List<DoseSchedule> schedules})>>
-  insertMedicinesWithSchedules(List<Medicine> medicines);
+  insertMedicinesWithSchedules(
+    List<Medicine> medicines, {
+    List<Map<DoseSlot, ({int hour, int minute})>>? slotTimesPerMedicine,
+  });
+
+  Future<({Medicine medicine, DoseSchedule schedule})?> updateMedicineSlotTime({
+    required int medicineId,
+    required DoseSlot slot,
+    required int hour,
+    required int minute,
+  });
+
+  Future<List<({Medicine medicine, DoseSchedule schedule})>>
+  updateProfileActiveSlotTimes({
+    required int profileId,
+    required Map<DoseSlot, ({int hour, int minute})> timesBySlot,
+  });
 
   Future<List<Medicine>> getActiveMedicines({int? profileId});
 
@@ -62,7 +80,7 @@ class AppDatabase implements MedicineStorage {
   });
 
   static const String _databaseName = 'dosca_reminders.db';
-  static const int _databaseVersion = 2;
+  static const int _databaseVersion = 3;
 
   static const String profilesTable = 'profiles';
   static const String medicinesTable = 'medicines';
@@ -110,7 +128,13 @@ class AppDatabase implements MedicineStorage {
       CREATE TABLE $profilesTable (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
-        relation TEXT DEFAULT 'Self'
+        relation TEXT DEFAULT 'Self',
+        morning_hour INTEGER NOT NULL DEFAULT ${ReminderDefaults.morningHour},
+        morning_minute INTEGER NOT NULL DEFAULT ${ReminderDefaults.morningMinute},
+        afternoon_hour INTEGER NOT NULL DEFAULT ${ReminderDefaults.afternoonHour},
+        afternoon_minute INTEGER NOT NULL DEFAULT ${ReminderDefaults.afternoonMinute},
+        night_hour INTEGER NOT NULL DEFAULT ${ReminderDefaults.nightHour},
+        night_minute INTEGER NOT NULL DEFAULT ${ReminderDefaults.nightMinute}
       )
     ''');
 
@@ -220,6 +244,40 @@ class AppDatabase implements MedicineStorage {
         'CREATE INDEX IF NOT EXISTS idx_medicines_profile_id ON $medicinesTable (profile_id)',
       );
     }
+
+    if (oldVersion < 3) {
+      final profileColumns = await _getTableColumns(db, profilesTable);
+      if (!profileColumns.contains('morning_hour')) {
+        await db.execute(
+          'ALTER TABLE $profilesTable ADD COLUMN morning_hour INTEGER NOT NULL DEFAULT ${ReminderDefaults.morningHour}',
+        );
+      }
+      if (!profileColumns.contains('morning_minute')) {
+        await db.execute(
+          'ALTER TABLE $profilesTable ADD COLUMN morning_minute INTEGER NOT NULL DEFAULT ${ReminderDefaults.morningMinute}',
+        );
+      }
+      if (!profileColumns.contains('afternoon_hour')) {
+        await db.execute(
+          'ALTER TABLE $profilesTable ADD COLUMN afternoon_hour INTEGER NOT NULL DEFAULT ${ReminderDefaults.afternoonHour}',
+        );
+      }
+      if (!profileColumns.contains('afternoon_minute')) {
+        await db.execute(
+          'ALTER TABLE $profilesTable ADD COLUMN afternoon_minute INTEGER NOT NULL DEFAULT ${ReminderDefaults.afternoonMinute}',
+        );
+      }
+      if (!profileColumns.contains('night_hour')) {
+        await db.execute(
+          'ALTER TABLE $profilesTable ADD COLUMN night_hour INTEGER NOT NULL DEFAULT ${ReminderDefaults.nightHour}',
+        );
+      }
+      if (!profileColumns.contains('night_minute')) {
+        await db.execute(
+          'ALTER TABLE $profilesTable ADD COLUMN night_minute INTEGER NOT NULL DEFAULT ${ReminderDefaults.nightMinute}',
+        );
+      }
+    }
   }
 
   Future<Set<String>> _getTableColumns(Database db, String tableName) async {
@@ -251,26 +309,56 @@ class AppDatabase implements MedicineStorage {
     return profile.copyWith(id: id);
   }
 
-  /// Inserts a batch of medicines along with their default daily [DoseSchedule]
-  /// rows inside a single atomic transaction.
+  @override
+  Future<void> updateProfileReminderTimes(Profile profile) async {
+    final id = profile.id;
+    if (id == null) return;
+    final db = await database;
+    await db.update(
+      profilesTable,
+      {
+        'morning_hour': profile.morningHour,
+        'morning_minute': profile.morningMinute,
+        'afternoon_hour': profile.afternoonHour,
+        'afternoon_minute': profile.afternoonMinute,
+        'night_hour': profile.nightHour,
+        'night_minute': profile.nightMinute,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  /// Inserts a batch of medicines along with their daily [DoseSchedule]
+  /// rows (using optional custom slot times per medicine) inside an atomic transaction.
   @override
   Future<List<({Medicine medicine, List<DoseSchedule> schedules})>>
-  insertMedicinesWithSchedules(List<Medicine> medicines) async {
+  insertMedicinesWithSchedules(
+    List<Medicine> medicines, {
+    List<Map<DoseSlot, ({int hour, int minute})>>? slotTimesPerMedicine,
+  }) async {
     final db = await database;
     return db.transaction((txn) async {
       final results = <({Medicine medicine, List<DoseSchedule> schedules})>[];
 
-      for (final medicine in medicines) {
+      for (var i = 0; i < medicines.length; i++) {
+        final medicine = medicines[i];
+        final customTimes =
+            (slotTimesPerMedicine != null && i < slotTimesPerMedicine.length)
+            ? slotTimesPerMedicine[i]
+            : const <DoseSlot, ({int hour, int minute})>{};
+
         final medicineId = await txn.insert(medicinesTable, medicine.toMap());
         final savedMedicine = medicine.copyWith(id: medicineId);
         final savedSchedules = <DoseSchedule>[];
 
         for (final slot in savedMedicine.activeSlots) {
+          final slotTime = customTimes[slot];
           final schedule = DoseSchedule(
             medicineId: medicineId,
             slot: slot,
-            hour: slot.defaultHour,
-            minute: slot.defaultMinute,
+            hour: slotTime?.hour ?? slot.defaultHour,
+            minute: slotTime?.minute ?? slot.defaultMinute,
             notificationId: ReminderDefaults.notificationIdFor(
               medicineId,
               slot,
@@ -292,6 +380,125 @@ class AppDatabase implements MedicineStorage {
         results.add((medicine: savedMedicine, schedules: savedSchedules));
       }
 
+      return results;
+    });
+  }
+
+  @override
+  Future<({Medicine medicine, DoseSchedule schedule})?> updateMedicineSlotTime({
+    required int medicineId,
+    required DoseSlot slot,
+    required int hour,
+    required int minute,
+  }) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final medRows = await txn.query(
+        medicinesTable,
+        where: 'id = ?',
+        whereArgs: [medicineId],
+        limit: 1,
+      );
+      if (medRows.isEmpty) return null;
+      final medicine = Medicine.fromMap(medRows.first);
+
+      final updatedRows = await txn.update(
+        schedulesTable,
+        {'hour': hour, 'minute': minute},
+        where: 'medicine_id = ? AND slot = ?',
+        whereArgs: [medicineId, slot.dbValue],
+      );
+
+      if (updatedRows == 0) {
+        final schedule = DoseSchedule(
+          medicineId: medicineId,
+          slot: slot,
+          hour: hour,
+          minute: minute,
+          notificationId: ReminderDefaults.notificationIdFor(medicineId, slot),
+        );
+        final id = await txn.insert(
+          schedulesTable,
+          schedule.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        return (
+          medicine: medicine,
+          schedule: DoseSchedule(
+            id: id,
+            medicineId: schedule.medicineId,
+            slot: schedule.slot,
+            hour: schedule.hour,
+            minute: schedule.minute,
+            notificationId: schedule.notificationId,
+          ),
+        );
+      }
+
+      final scheduleRows = await txn.query(
+        schedulesTable,
+        where: 'medicine_id = ? AND slot = ?',
+        whereArgs: [medicineId, slot.dbValue],
+        limit: 1,
+      );
+      if (scheduleRows.isEmpty) return null;
+      return (
+        medicine: medicine,
+        schedule: DoseSchedule.fromMap(scheduleRows.first),
+      );
+    });
+  }
+
+  @override
+  Future<List<({Medicine medicine, DoseSchedule schedule})>>
+  updateProfileActiveSlotTimes({
+    required int profileId,
+    required Map<DoseSlot, ({int hour, int minute})> timesBySlot,
+  }) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final medRows = await txn.query(
+        medicinesTable,
+        where: 'is_active = 1 AND profile_id = ?',
+        whereArgs: [profileId],
+      );
+      if (medRows.isEmpty) return const [];
+
+      final medicinesById = <int, Medicine>{};
+      for (final row in medRows) {
+        final med = Medicine.fromMap(row);
+        if (med.id != null) {
+          medicinesById[med.id!] = med;
+        }
+      }
+      if (medicinesById.isEmpty) return const [];
+
+      final ids = medicinesById.keys.toList();
+      final placeholders = List.filled(ids.length, '?').join(', ');
+
+      for (final entry in timesBySlot.entries) {
+        await txn.update(
+          schedulesTable,
+          {'hour': entry.value.hour, 'minute': entry.value.minute},
+          where: 'medicine_id IN ($placeholders) AND slot = ?',
+          whereArgs: [...ids, entry.key.dbValue],
+        );
+      }
+
+      final updatedScheduleRows = await txn.query(
+        schedulesTable,
+        where: 'medicine_id IN ($placeholders)',
+        whereArgs: ids,
+      );
+
+      final results = <({Medicine medicine, DoseSchedule schedule})>[];
+      for (final row in updatedScheduleRows) {
+        final schedule = DoseSchedule.fromMap(row);
+        final medicine = medicinesById[schedule.medicineId];
+        if (medicine != null && timesBySlot.containsKey(schedule.slot)) {
+          results.add((medicine: medicine, schedule: schedule));
+        }
+      }
       return results;
     });
   }

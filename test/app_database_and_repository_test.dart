@@ -395,4 +395,73 @@ void main() {
       expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
     },
   );
+
+  test(
+    'supports custom profile reminder times and per-medicine time overrides with notification rescheduling',
+    () async {
+      final today = DateTime(2026, 12, 5);
+      final selfProfile = (await repository.getProfiles()).first;
+
+      // Customize profile default times (e.g. Morning 7:15 AM, Night 10:00 PM).
+      await repository.updateProfileReminderTimes(
+        profile: selfProfile,
+        morningHour: 7,
+        morningMinute: 15,
+        afternoonHour: 13,
+        afternoonMinute: 30,
+        nightHour: 22,
+        nightMinute: 0,
+      );
+
+      // Save a medicine with a per-slot override for Night (10:45 PM) while Morning uses profile default (7:15 AM).
+      await repository.saveAndScheduleMedicines(
+        const [
+          ExtractedMedicine(
+            localId: 'custom_1',
+            name: 'Sergel 20mg',
+            morning: 1,
+            afternoon: 0,
+            night: 1,
+            mealRelation: MealRelation.beforeMeal,
+            durationDays: 14,
+            confidence: ExtractionConfidence.high,
+            customSlotTimes: {DoseSlot.night: (hour: 22, minute: 45)},
+          ),
+        ],
+        startDate: today,
+      );
+
+      var snapshot = await repository.loadTodaySchedule(referenceDate: today);
+      final morning = snapshot.itemsFor(DoseSlot.morning).single;
+      final night = snapshot.itemsFor(DoseSlot.night).single;
+      expect(morning.scheduledHour, 7);
+      expect(morning.scheduledMinute, 15);
+      expect(morning.formattedTime, '7:15 AM');
+      expect(night.scheduledHour, 22);
+      expect(night.scheduledMinute, 45);
+      expect(night.formattedTime, '10:45 PM');
+
+      // Update an individual medicine's Morning time to 6:45 AM and verify notification reschedule.
+      await repository.updateMedicineSlotTime(
+        medicineId: morning.medicineId,
+        slot: DoseSlot.morning,
+        hour: 6,
+        minute: 45,
+      );
+
+      snapshot = await repository.loadTodaySchedule(referenceDate: today);
+      expect(snapshot.itemsFor(DoseSlot.morning).single.formattedTime, '6:45 AM');
+      expect(
+        scheduler.cancelledIds,
+        contains(
+          ReminderDefaults.notificationIdFor(
+            morning.medicineId,
+            DoseSlot.morning,
+          ),
+        ),
+      );
+      expect(scheduler.scheduled.last.$2.hour, 6);
+      expect(scheduler.scheduled.last.$2.minute, 45);
+    },
+  );
 }

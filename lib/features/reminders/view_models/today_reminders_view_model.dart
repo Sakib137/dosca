@@ -73,6 +73,29 @@ class TodayRemindersViewModel extends AsyncNotifier<TodayScheduleSnapshot> {
     );
   }
 
+  /// Updates the reminder time for a single `(medicineId, slot)`, reschedules
+  /// its local notification, and refreshes Today's Reminders.
+  Future<void> updateDoseTime({
+    required TodayDoseItem item,
+    required int hour,
+    required int minute,
+  }) async {
+    final repository = ref.read(medicineRepositoryProvider);
+    final profileId = ref.read(activeProfileIdProvider);
+    await repository.updateMedicineSlotTime(
+      medicineId: item.medicineId,
+      slot: item.slot,
+      hour: hour,
+      minute: minute,
+    );
+    state = await AsyncValue.guard(
+      () => repository.loadTodaySchedule(
+        profileId: profileId,
+        referenceDate: item.referenceDate,
+      ),
+    );
+  }
+
   /// Stops a medicine's future reminders and cancels its scheduled notifications.
   Future<void> stopMedicine(int medicineId) async {
     final repository = ref.read(medicineRepositoryProvider);

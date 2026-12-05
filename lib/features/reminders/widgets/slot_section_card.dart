@@ -13,6 +13,9 @@ class SlotSectionCard extends StatelessWidget {
     required this.items,
     required this.onToggleStatus,
     required this.onStopMedicine,
+    this.slotTimeLabel,
+    this.onEditSlotTime,
+    this.onEditDoseTime,
     this.onPreviewPillImage,
     this.onEditMedicine,
   });
@@ -22,6 +25,9 @@ class SlotSectionCard extends StatelessWidget {
   final void Function(TodayDoseItem item, DoseStatus targetStatus)
   onToggleStatus;
   final void Function(TodayDoseItem item) onStopMedicine;
+  final String? slotTimeLabel;
+  final VoidCallback? onEditSlotTime;
+  final void Function(TodayDoseItem item)? onEditDoseTime;
   final ValueChanged<String>? onPreviewPillImage;
   final void Function(TodayDoseItem item)? onEditMedicine;
 
@@ -78,10 +84,35 @@ class SlotSectionCard extends StatelessWidget {
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      Text(
-                        slot.formattedDefaultTime,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
+                      InkWell(
+                        onTap: onEditSlotTime,
+                        borderRadius: BorderRadius.circular(6),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 1),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                slotTimeLabel ?? slot.formattedDefaultTime,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: onEditSlotTime != null
+                                      ? theme.colorScheme.primary
+                                      : theme.colorScheme.onSurfaceVariant,
+                                  fontWeight: onEditSlotTime != null
+                                      ? FontWeight.w600
+                                      : FontWeight.normal,
+                                ),
+                              ),
+                              if (onEditSlotTime != null) ...[
+                                const SizedBox(width: 4),
+                                Icon(
+                                  Icons.edit_outlined,
+                                  size: 13,
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
                       ),
                     ],
@@ -141,6 +172,9 @@ class SlotSectionCard extends StatelessWidget {
                     onEditMedicine: onEditMedicine == null
                         ? null
                         : () => onEditMedicine!(item),
+                    onEditTime: onEditDoseTime == null
+                        ? null
+                        : () => onEditDoseTime!(item),
                   );
                 },
               ),

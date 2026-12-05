@@ -4,7 +4,26 @@
 *.pyc
 *.swp
 .DS_Store
+# Environment & secrets (never commit real API keys or credentials)
 .env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.jks
+*.keystore
+key.properties
+google-services.json
+GoogleService-Info.plist
+service-account*.json
+
+# Local offline databases & personal medical/pill media
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+pill_images/
 .atom/
 .build/
 .buildlog/

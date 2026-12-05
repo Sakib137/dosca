@@ -1,4 +1,5 @@
 import '../../core/constants/reminder_defaults.dart';
+import 'dose_slot.dart';
 import 'meal_relation.dart';
 
 /// Confidence reported by Gemini when extracting a medicine line.
@@ -35,6 +36,7 @@ class ExtractedMedicine {
     this.pillImagePath,
     this.stockCount = 0,
     this.lowStockThreshold = ReminderDefaults.defaultLowStockThreshold,
+    this.customSlotTimes = const {},
   });
 
   final String localId;
@@ -51,6 +53,9 @@ class ExtractedMedicine {
   final String? pillImagePath;
   final int stockCount;
   final int lowStockThreshold;
+
+  /// Optional per-medicine custom reminder times overriding profile defaults.
+  final Map<DoseSlot, ({int hour, int minute})> customSlotTimes;
 
   bool get isLowConfidence => confidence == ExtractionConfidence.low;
   bool get isOngoing => durationDays <= 0;
@@ -121,6 +126,7 @@ class ExtractedMedicine {
     bool clearPillImagePath = false,
     int? stockCount,
     int? lowStockThreshold,
+    Map<DoseSlot, ({int hour, int minute})>? customSlotTimes,
   }) {
     return ExtractedMedicine(
       localId: localId ?? this.localId,
@@ -137,6 +143,7 @@ class ExtractedMedicine {
           : (pillImagePath ?? this.pillImagePath),
       stockCount: stockCount ?? this.stockCount,
       lowStockThreshold: lowStockThreshold ?? this.lowStockThreshold,
+      customSlotTimes: customSlotTimes ?? this.customSlotTimes,
     );
   }
 

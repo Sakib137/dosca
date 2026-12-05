@@ -18,6 +18,7 @@ class DoseItemTile extends StatelessWidget {
     required this.onStopMedicine,
     this.onPreviewPillImage,
     this.onEditMedicine,
+    this.onEditTime,
   });
 
   final TodayDoseItem item;
@@ -26,6 +27,7 @@ class DoseItemTile extends StatelessWidget {
   final VoidCallback onStopMedicine;
   final ValueChanged<String>? onPreviewPillImage;
   final VoidCallback? onEditMedicine;
+  final VoidCallback? onEditTime;
 
   @override
   Widget build(BuildContext context) {
@@ -118,6 +120,10 @@ class DoseItemTile extends StatelessWidget {
                       spacing: 8,
                       runSpacing: 6,
                       children: [
+                        _TimePill(
+                          label: item.formattedTime,
+                          onTap: onEditTime,
+                        ),
                         _MetaPill(
                           icon: Icons.restaurant_outlined,
                           label:
@@ -151,13 +157,26 @@ class DoseItemTile extends StatelessWidget {
               PopupMenuButton<String>(
                 tooltip: 'Medicine options',
                 onSelected: (value) {
-                  if (value == 'edit') {
+                  if (value == 'time') {
+                    onEditTime?.call();
+                  } else if (value == 'edit') {
                     onEditMedicine?.call();
                   } else if (value == 'stop') {
                     onStopMedicine();
                   }
                 },
                 itemBuilder: (context) => [
+                  if (onEditTime != null)
+                    const PopupMenuItem<String>(
+                      value: 'time',
+                      child: Row(
+                        children: [
+                          Icon(Icons.schedule_outlined, size: 18),
+                          SizedBox(width: 8),
+                          Text('Change reminder time'),
+                        ],
+                      ),
+                    ),
                   if (onEditMedicine != null)
                     const PopupMenuItem<String>(
                       value: 'edit',
@@ -219,6 +238,48 @@ class DoseItemTile extends StatelessWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _TimePill extends StatelessWidget {
+  const _TimePill({required this.label, this.onTap});
+
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    return Material(
+      color: theme.colorScheme.primaryContainer.withValues(alpha: 0.55),
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.schedule, size: 13, color: primary),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: primary,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              if (onTap != null) ...[
+                const SizedBox(width: 3),
+                Icon(Icons.edit_outlined, size: 11, color: primary),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

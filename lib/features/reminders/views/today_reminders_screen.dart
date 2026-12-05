@@ -93,6 +93,11 @@ class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
               icon: const Icon(Icons.shopping_bag_outlined),
             ),
           IconButton(
+            tooltip: 'Reminder Times',
+            onPressed: () => _showReminderTimesDialog(activeProfile),
+            icon: const Icon(Icons.schedule_outlined),
+          ),
+          IconButton(
             tooltip: 'Export PDF',
             onPressed: _isExportingPdf ? null : _exportSummaryPdf,
             icon: _isExportingPdf
@@ -165,6 +170,8 @@ class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
                 onStopMedicine: (item) => _confirmStopMedicine(item),
                 onPreviewPillImage: _showPillImagePreview,
                 onEditMedicine: (item) => _showEditMedicineDialog(item.medicine),
+                onEditSlotTime: () => _showReminderTimesDialog(activeProfile),
+                onEditDoseTime: _pickIndividualDoseTime,
                 onShareRefillList: () => _shareRefillList(snapshot),
               ),
             ),
@@ -186,6 +193,99 @@ class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
         builder: (_) => const ScanCropScreen(),
       ),
     );
+  }
+
+  Future<void> _showReminderTimesDialog(Profile profile) async {
+    final result = await showDialog<
+      ({
+        int morningHour,
+        int morningMinute,
+        int afternoonHour,
+        int afternoonMinute,
+        int nightHour,
+        int nightMinute,
+        bool applyToExisting,
+      })
+    >(
+      context: context,
+      builder: (_) => _ReminderTimesDialog(profile: profile),
+    );
+
+    if (result == null) return;
+
+    try {
+      await ref
+          .read(profilesProvider.notifier)
+          .updateReminderTimes(
+            profile: profile,
+            morningHour: result.morningHour,
+            morningMinute: result.morningMinute,
+            afternoonHour: result.afternoonHour,
+            afternoonMinute: result.afternoonMinute,
+            nightHour: result.nightHour,
+            nightMinute: result.nightMinute,
+            applyToExisting: result.applyToExisting,
+          );
+      await ref.read(todayRemindersProvider.notifier).refresh();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              result.applyToExisting
+                  ? 'Updated reminder times for ${profile.name} and rescheduled active reminders.'
+                  : 'Saved default reminder times for ${profile.name}.',
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not update reminder times: $error')),
+        );
+      }
+    }
+  }
+
+  Future<void> _pickIndividualDoseTime(TodayDoseItem item) async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(
+        hour: item.scheduledHour,
+        minute: item.scheduledMinute,
+      ),
+      helpText: '${item.medicine.name} — ${item.slot.label}',
+    );
+    if (picked == null) return;
+
+    try {
+      await ref
+          .read(todayRemindersProvider.notifier)
+          .updateDoseTime(
+            item: item,
+            hour: picked.hour,
+            minute: picked.minute,
+          );
+      if (mounted) {
+        final formatted = ReminderDefaults.formatTimeOfDay(
+          picked.hour,
+          picked.minute,
+        );
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Rescheduled ${item.medicine.name} (${item.slot.label}) to $formatted.',
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not change reminder time: $error')),
+        );
+      }
+    }
   }
 
   Future<void> _showAddProfileDialog() async {
@@ -454,6 +554,8 @@ class _RemindersBody extends ConsumerWidget {
     required this.onStopMedicine,
     required this.onPreviewPillImage,
     required this.onEditMedicine,
+    required this.onEditSlotTime,
+    required this.onEditDoseTime,
     required this.onShareRefillList,
   });
 
@@ -463,6 +565,8 @@ class _RemindersBody extends ConsumerWidget {
   final Future<void> Function(TodayDoseItem item) onStopMedicine;
   final ValueChanged<String> onPreviewPillImage;
   final Future<void> Function(TodayDoseItem item) onEditMedicine;
+  final VoidCallback onEditSlotTime;
+  final Future<void> Function(TodayDoseItem item) onEditDoseTime;
   final VoidCallback onShareRefillList;
 
   @override
@@ -611,6 +715,9 @@ class _RemindersBody extends ConsumerWidget {
             SlotSectionCard(
               slot: slot,
               items: snapshot.itemsFor(slot),
+              slotTimeLabel: activeProfile.formattedTimeForSlot(slot),
+              onEditSlotTime: onEditSlotTime,
+              onEditDoseTime: onEditDoseTime,
               onToggleStatus: (item, status) {
                 ref
                     .read(todayRemindersProvider.notifier)
@@ -929,6 +1036,245 @@ class _EditMedicineDialogState extends State<_EditMedicineDialog> {
           child: const Text('Save'),
         ),
       ],
+    );
+  }
+}
+
+class _ReminderTimesDialog extends StatefulWidget {
+  const _ReminderTimesDialog({required this.profile});
+
+  final Profile profile;
+
+  @override
+  State<_ReminderTimesDialog> createState() => _ReminderTimesDialogState();
+}
+
+class _ReminderTimesDialogState extends State<_ReminderTimesDialog> {
+  late int _morningHour;
+  late int _morningMinute;
+  late int _afternoonHour;
+  late int _afternoonMinute;
+  late int _nightHour;
+  late int _nightMinute;
+  bool _applyToExisting = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _morningHour = widget.profile.morningHour;
+    _morningMinute = widget.profile.morningMinute;
+    _afternoonHour = widget.profile.afternoonHour;
+    _afternoonMinute = widget.profile.afternoonMinute;
+    _nightHour = widget.profile.nightHour;
+    _nightMinute = widget.profile.nightMinute;
+  }
+
+  Future<void> _pickTimeFor(DoseSlot slot) async {
+    final (hour, minute) = switch (slot) {
+      DoseSlot.morning => (_morningHour, _morningMinute),
+      DoseSlot.afternoon => (_afternoonHour, _afternoonMinute),
+      DoseSlot.night => (_nightHour, _nightMinute),
+    };
+
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: hour, minute: minute),
+      helpText: '${slot.label} (${slot.banglaLabel}) reminder time',
+    );
+    if (picked == null || !mounted) return;
+
+    setState(() {
+      switch (slot) {
+        case DoseSlot.morning:
+          _morningHour = picked.hour;
+          _morningMinute = picked.minute;
+        case DoseSlot.afternoon:
+          _afternoonHour = picked.hour;
+          _afternoonMinute = picked.minute;
+        case DoseSlot.night:
+          _nightHour = picked.hour;
+          _nightMinute = picked.minute;
+      }
+    });
+  }
+
+  void _resetDefaults() {
+    setState(() {
+      _morningHour = ReminderDefaults.morningHour;
+      _morningMinute = ReminderDefaults.morningMinute;
+      _afternoonHour = ReminderDefaults.afternoonHour;
+      _afternoonMinute = ReminderDefaults.afternoonMinute;
+      _nightHour = ReminderDefaults.nightHour;
+      _nightMinute = ReminderDefaults.nightMinute;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('Reminder Times'),
+          Text(
+            'Profile: ${widget.profile.name}',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.primary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _SlotTimeRow(
+              icon: Icons.wb_sunny_outlined,
+              iconColor: const Color(0xFFB45309),
+              title: 'Morning (সকাল)',
+              timeLabel: ReminderDefaults.formatTimeOfDay(
+                _morningHour,
+                _morningMinute,
+              ),
+              onTap: () => _pickTimeFor(DoseSlot.morning),
+            ),
+            const SizedBox(height: 8),
+            _SlotTimeRow(
+              icon: Icons.light_mode_outlined,
+              iconColor: const Color(0xFF0369A1),
+              title: 'Afternoon (দুপুর)',
+              timeLabel: ReminderDefaults.formatTimeOfDay(
+                _afternoonHour,
+                _afternoonMinute,
+              ),
+              onTap: () => _pickTimeFor(DoseSlot.afternoon),
+            ),
+            const SizedBox(height: 8),
+            _SlotTimeRow(
+              icon: Icons.nights_stay_outlined,
+              iconColor: const Color(0xFF5B21B6),
+              title: 'Night (রাত)',
+              timeLabel: ReminderDefaults.formatTimeOfDay(
+                _nightHour,
+                _nightMinute,
+              ),
+              onTap: () => _pickTimeFor(DoseSlot.night),
+            ),
+            const SizedBox(height: 10),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: _applyToExisting,
+              onChanged: (value) {
+                setState(() => _applyToExisting = value ?? true);
+              },
+              title: const Text(
+                'Update existing active reminders',
+                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: _resetDefaults,
+                style: TextButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: const Text('Reset to defaults (8:30 AM / 2:00 PM / 9:30 PM)'),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop((
+            morningHour: _morningHour,
+            morningMinute: _morningMinute,
+            afternoonHour: _afternoonHour,
+            afternoonMinute: _afternoonMinute,
+            nightHour: _nightHour,
+            nightMinute: _nightMinute,
+            applyToExisting: _applyToExisting,
+          )),
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+class _SlotTimeRow extends StatelessWidget {
+  const _SlotTimeRow({
+    required this.icon,
+    required this.iconColor,
+    required this.title,
+    required this.timeLabel,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final Color iconColor;
+  final String title;
+  final String timeLabel;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: const Color(0xFFF8FAFC),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppTheme.cardBorder),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, color: iconColor, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  title,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  timeLabel,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: theme.colorScheme.onPrimaryContainer,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

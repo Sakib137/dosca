@@ -100,6 +100,22 @@ class ReviewConfirmViewModel extends Notifier<ReviewConfirmState> {
     _updateItem(localId, (item) => item.copyWith(stockCount: normalized));
   }
 
+  /// Sets a custom reminder time for a specific [slot] on draft [localId].
+  void updateSlotTime(
+    String localId,
+    DoseSlot slot, {
+    required int hour,
+    required int minute,
+  }) {
+    _updateItem(localId, (item) {
+      final nextTimes = Map<DoseSlot, ({int hour, int minute})>.from(
+        item.customSlotTimes,
+      );
+      nextTimes[slot] = (hour: hour, minute: minute);
+      return item.copyWith(customSlotTimes: nextTimes);
+    });
+  }
+
   void setPillImagePath(String localId, String? pillImagePath) {
     _updateItem(
       localId,

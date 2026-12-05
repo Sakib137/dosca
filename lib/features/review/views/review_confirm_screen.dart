@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
 import '../../../app/theme/app_theme.dart';
+import '../../../data/models/dose_slot.dart';
 import '../view_models/review_confirm_view_model.dart';
 import '../widgets/editable_medicine_card.dart';
 
@@ -177,6 +178,7 @@ class ReviewConfirmScreen extends ConsumerWidget {
                       key: ValueKey(state.medicines[i].localId),
                       index: i,
                       medicine: state.medicines[i],
+                      activeProfile: activeProfile,
                       onNameChanged: (val) => viewModel.updateName(
                         state.medicines[i].localId,
                         val,
@@ -185,6 +187,13 @@ class ReviewConfirmScreen extends ConsumerWidget {
                         state.medicines[i].localId,
                         slot,
                       ),
+                      onSlotTimeChanged: (slot, hour, minute) =>
+                          viewModel.updateSlotTime(
+                            state.medicines[i].localId,
+                            slot,
+                            hour: hour,
+                            minute: minute,
+                          ),
                       onMealRelationChanged: (relation) =>
                           viewModel.updateMealRelation(
                             state.medicines[i].localId,
@@ -242,7 +251,7 @@ class ReviewConfirmScreen extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'Daily reminders: Morning 8:30 AM • Afternoon 2:00 PM • Night 9:30 PM',
+                    'Daily reminders: Morning ${activeProfile.formattedTimeForSlot(DoseSlot.morning)} • Afternoon ${activeProfile.formattedTimeForSlot(DoseSlot.afternoon)} • Night ${activeProfile.formattedTimeForSlot(DoseSlot.night)}',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),

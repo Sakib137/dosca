@@ -82,6 +82,34 @@ class ProfilesNotifier extends AsyncNotifier<List<Profile>> {
     }
     return created;
   }
+
+  /// Saves customized Morning / Afternoon / Night reminder times for [profile]
+  /// and optionally reschedules existing active reminders for that profile.
+  Future<Profile> updateReminderTimes({
+    required Profile profile,
+    required int morningHour,
+    required int morningMinute,
+    required int afternoonHour,
+    required int afternoonMinute,
+    required int nightHour,
+    required int nightMinute,
+    bool applyToExisting = true,
+  }) async {
+    final repository = ref.read(medicineRepositoryProvider);
+    final updated = await repository.updateProfileReminderTimes(
+      profile: profile,
+      morningHour: morningHour,
+      morningMinute: morningMinute,
+      afternoonHour: afternoonHour,
+      afternoonMinute: afternoonMinute,
+      nightHour: nightHour,
+      nightMinute: nightMinute,
+      applyToExisting: applyToExisting,
+    );
+    final updatedList = await repository.getProfiles();
+    state = AsyncData(updatedList);
+    return updated;
+  }
 }
 
 final profilesProvider = AsyncNotifierProvider<ProfilesNotifier, List<Profile>>(

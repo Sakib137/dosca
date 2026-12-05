@@ -164,15 +164,33 @@ class MedicineRepository {
   }
 
   /// Persists reviewed [drafts] to SQLite under [profileId] and schedules daily
-  /// local notifications at Morning (8:30 AM), Afternoon (2:00 PM), and Night (9:30 PM).
+  /// local notifications using each medicine's custom slot time (or the active
+  /// profile's customized default time for Morning, Afternoon, and Night).
   Future<int> saveAndScheduleMedicines(
     List<ExtractedMedicine> drafts, {
     int profileId = Profile.defaultProfileId,
     DateTime? startDate,
   }) async {
     final start = startDate ?? DateTime.now();
-    final models = drafts
+    final validDrafts = drafts
         .where((draft) => draft.name.trim().isNotEmpty && draft.hasAtLeastOneDose)
+        .toList();
+
+    if (validDrafts.isEmpty) {
+      return 0;
+    }
+
+    final profiles = await _database.getProfiles();
+    final activeProfile = profiles.firstWhere(
+      (p) => p.id == profileId,
+      orElse: () => const Profile(
+        id: Profile.defaultProfileId,
+        name: 'Self',
+        relation: 'Self',
+      ),
+    );
+
+    final models = validDrafts
         .map(
           (draft) => Medicine.fromDraft(
             draft,
@@ -182,11 +200,18 @@ class MedicineRepository {
         )
         .toList();
 
-    if (models.isEmpty) {
-      return 0;
-    }
+    final slotTimesPerMedicine = [
+      for (final draft in validDrafts)
+        {
+          for (final slot in DoseSlot.values)
+            slot: draft.customSlotTimes[slot] ?? activeProfile.timeForSlot(slot),
+        },
+    ];
 
-    final savedEntries = await _database.insertMedicinesWithSchedules(models);
+    final savedEntries = await _database.insertMedicinesWithSchedules(
+      models,
+      slotTimesPerMedicine: slotTimesPerMedicine,
+    );
     await _notificationScheduler.requestPermissions();
 
     for (final entry in savedEntries) {
@@ -199,6 +224,82 @@ class MedicineRepository {
     }
 
     return savedEntries.length;
+  }
+
+  /// Updates a profile's default Morning / Afternoon / Night reminder times.
+  /// When [applyToExisting] is `true`, also updates all active schedules for
+  /// this profile and immediately reschedules their local notifications.
+  Future<Profile> updateProfileReminderTimes({
+    required Profile profile,
+    required int morningHour,
+    required int morningMinute,
+    required int afternoonHour,
+    required int afternoonMinute,
+    required int nightHour,
+    required int nightMinute,
+    bool applyToExisting = true,
+  }) async {
+    final updatedProfile = profile.copyWith(
+      morningHour: morningHour,
+      morningMinute: morningMinute,
+      afternoonHour: afternoonHour,
+      afternoonMinute: afternoonMinute,
+      nightHour: nightHour,
+      nightMinute: nightMinute,
+    );
+
+    await _database.updateProfileReminderTimes(updatedProfile);
+
+    if (applyToExisting && updatedProfile.id != null) {
+      final updatedSchedules = await _database.updateProfileActiveSlotTimes(
+        profileId: updatedProfile.id!,
+        timesBySlot: {
+          DoseSlot.morning: (hour: morningHour, minute: morningMinute),
+          DoseSlot.afternoon: (hour: afternoonHour, minute: afternoonMinute),
+          DoseSlot.night: (hour: nightHour, minute: nightMinute),
+        },
+      );
+      if (updatedSchedules.isNotEmpty) {
+        await _notificationScheduler.requestPermissions();
+        for (final entry in updatedSchedules) {
+          await _notificationScheduler.cancelNotification(
+            entry.schedule.notificationId,
+          );
+          await _notificationScheduler.scheduleDailyDose(
+            medicine: entry.medicine,
+            schedule: entry.schedule,
+          );
+        }
+      }
+    }
+
+    return updatedProfile;
+  }
+
+  /// Updates a single medicine's reminder time for [slot] and immediately
+  /// reschedules its daily local notification.
+  Future<void> updateMedicineSlotTime({
+    required int medicineId,
+    required DoseSlot slot,
+    required int hour,
+    required int minute,
+  }) async {
+    final updated = await _database.updateMedicineSlotTime(
+      medicineId: medicineId,
+      slot: slot,
+      hour: hour,
+      minute: minute,
+    );
+    if (updated == null) return;
+
+    await _notificationScheduler.requestPermissions();
+    await _notificationScheduler.cancelNotification(
+      updated.schedule.notificationId,
+    );
+    await _notificationScheduler.scheduleDailyDose(
+      medicine: updated.medicine,
+      schedule: updated.schedule,
+    );
   }
 
   /// Toggles a dose between [targetStatus] (`taken` or `skipped`) and `pending`
