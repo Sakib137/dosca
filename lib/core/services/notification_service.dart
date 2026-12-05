@@ -16,6 +16,10 @@ abstract interface class NotificationScheduler {
     required Medicine medicine,
     required DoseSchedule schedule,
   });
+  Future<void> showLowStockAlert({
+    required Medicine medicine,
+    String? profileName,
+  });
   Future<void> cancelNotification(int notificationId);
   Future<void> cancelNotifications(Iterable<int> notificationIds);
 }
@@ -30,6 +34,11 @@ class LocalNotificationService implements NotificationScheduler {
   static const String _channelName = 'Medicine Reminders';
   static const String _channelDescription =
       'Daily local reminders for prescribed Morning, Afternoon, and Night doses.';
+
+  static const String _lowStockChannelId = 'dosca_low_stock_alerts';
+  static const String _lowStockChannelName = 'Low Stock & Refill Alerts';
+  static const String _lowStockChannelDescription =
+      'Immediate local alerts when a tracked medicine is running low.';
 
   final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
@@ -177,6 +186,65 @@ class LocalNotificationService implements NotificationScheduler {
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         matchDateTimeComponents: DateTimeComponents.time,
         payload: '${medicine.id}:${schedule.slot.dbValue}',
+      );
+    } on MissingPluginException {
+      // Safe no-op in tests.
+    }
+  }
+
+  @override
+  Future<void> showLowStockAlert({
+    required Medicine medicine,
+    String? profileName,
+  }) async {
+    if (!_initialized) {
+      await initialize();
+    }
+    if (!_initialized) return;
+
+    final medicineId = medicine.id ?? medicine.name.hashCode.abs();
+    final notificationId = ReminderDefaults.lowStockNotificationIdFor(
+      medicineId,
+    );
+    final remaining = medicine.stockCount;
+    final unitWord = remaining == 1 ? 'tablet/unit' : 'tablets/units';
+    final profilePrefix =
+        (profileName != null &&
+            profileName.trim().isNotEmpty &&
+            profileName.trim() != 'Self')
+        ? '${profileName.trim()}: '
+        : '';
+
+    const notificationDetails = NotificationDetails(
+      android: AndroidNotificationDetails(
+        _lowStockChannelId,
+        _lowStockChannelName,
+        channelDescription: _lowStockChannelDescription,
+        importance: Importance.high,
+        priority: Priority.high,
+        playSound: true,
+        enableVibration: true,
+      ),
+      iOS: DarwinNotificationDetails(
+        presentAlert: true,
+        presentBadge: true,
+        presentSound: true,
+      ),
+      macOS: DarwinNotificationDetails(
+        presentAlert: true,
+        presentBadge: true,
+        presentSound: true,
+      ),
+    );
+
+    try {
+      await _plugin.show(
+        id: notificationId,
+        title: 'Low Stock Alert',
+        body:
+            '$profilePrefix${medicine.name} is running low ($remaining $unitWord left). Time to refill.',
+        notificationDetails: notificationDetails,
+        payload: 'low_stock:$medicineId',
       );
     } on MissingPluginException {
       // Safe no-op in tests.

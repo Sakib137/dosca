@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../app/providers.dart';
 import '../../../data/models/dose_slot.dart';
@@ -94,6 +95,37 @@ class ReviewConfirmViewModel extends Notifier<ReviewConfirmState> {
     _updateItem(localId, (item) => item.copyWith(notes: notes));
   }
 
+  void updateStockCount(String localId, int stockCount) {
+    final normalized = stockCount < 0 ? 0 : stockCount;
+    _updateItem(localId, (item) => item.copyWith(stockCount: normalized));
+  }
+
+  void setPillImagePath(String localId, String? pillImagePath) {
+    _updateItem(
+      localId,
+      (item) => pillImagePath == null
+          ? item.copyWith(clearPillImagePath: true)
+          : item.copyWith(pillImagePath: pillImagePath),
+    );
+  }
+
+  /// Picks a pill/strip photo from Camera or Gallery, saves it locally under
+  /// `<AppDocuments>/pill_images/`, and attaches the file path to [localId].
+  Future<void> attachPillImage(String localId, ImageSource source) async {
+    try {
+      final savedPath = await ref
+          .read(imageCaptureServiceProvider)
+          .pickAndSavePillImage(source: source);
+      if (savedPath != null) {
+        setPillImagePath(localId, savedPath);
+      }
+    } catch (error) {
+      state = state.copyWith(
+        errorMessage: 'Could not attach pill photo: $error',
+      );
+    }
+  }
+
   void removeMedicine(String localId) {
     state = state.copyWith(
       medicines: state.medicines
@@ -121,9 +153,8 @@ class ReviewConfirmViewModel extends Notifier<ReviewConfirmState> {
     );
   }
 
-  /// Validates all cards, saves to SQLite, schedules daily local notifications,
-  /// and refreshes Today's Reminders. Returns number of saved medicines or `null`
-  /// when validation/saving fails.
+  /// Validates all cards, saves to SQLite under the currently active profile,
+  /// schedules daily local notifications, and refreshes Today's Reminders.
   Future<int?> saveAndSchedule() async {
     final validationError = _validateDrafts(state.medicines);
     if (validationError != null) {
@@ -134,9 +165,13 @@ class ReviewConfirmViewModel extends Notifier<ReviewConfirmState> {
     state = state.copyWith(isSaving: true, clearError: true);
 
     try {
+      final activeProfileId = ref.read(activeProfileIdProvider);
       final savedCount = await ref
           .read(medicineRepositoryProvider)
-          .saveAndScheduleMedicines(state.medicines);
+          .saveAndScheduleMedicines(
+            state.medicines,
+            profileId: activeProfileId,
+          );
 
       ref.invalidate(todayRemindersProvider);
       state = const ReviewConfirmState();

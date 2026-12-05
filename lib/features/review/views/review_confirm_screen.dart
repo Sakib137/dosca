@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../app/providers.dart';
 import '../../../app/theme/app_theme.dart';
 import '../view_models/review_confirm_view_model.dart';
 import '../widgets/editable_medicine_card.dart';
@@ -10,7 +11,7 @@ import '../widgets/editable_medicine_card.dart';
 /// Screen 2: Review & Confirm Screen (Safety Gate).
 /// Displays editable cards for all extracted medicines, highlights low-confidence
 /// entries in amber/yellow, displays the mandatory safety disclaimer banner,
-/// and saves + schedules daily local notifications on confirmation.
+/// and saves + schedules daily local notifications under the active family profile.
 class ReviewConfirmScreen extends ConsumerWidget {
   const ReviewConfirmScreen({super.key});
 
@@ -20,17 +21,30 @@ class ReviewConfirmScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(reviewConfirmViewModelProvider);
+    final activeProfile = ref.watch(activeProfileProvider);
     final viewModel = ref.read(reviewConfirmViewModelProvider.notifier);
     final theme = Theme.of(context);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Review & Confirm'),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Review & Confirm'),
+            Text(
+              'Profile: ${activeProfile.name} (${activeProfile.relation})',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
         actions: [
           if (state.croppedImagePath != null)
             TextButton.icon(
               onPressed: () =>
-                  _showPrescriptionPreview(context, state.croppedImagePath!),
+                  _showImagePreview(context, state.croppedImagePath!),
               icon: const Icon(Icons.image_outlined, size: 18),
               label: const Text('View Rx'),
             ),
@@ -180,10 +194,25 @@ class ReviewConfirmScreen extends ConsumerWidget {
                         state.medicines[i].localId,
                         days,
                       ),
+                      onStockCountChanged: (stock) =>
+                          viewModel.updateStockCount(
+                            state.medicines[i].localId,
+                            stock,
+                          ),
                       onNotesChanged: (notes) => viewModel.updateNotes(
                         state.medicines[i].localId,
                         notes,
                       ),
+                      onAttachPillImage: (source) => viewModel.attachPillImage(
+                        state.medicines[i].localId,
+                        source,
+                      ),
+                      onRemovePillImage: () => viewModel.setPillImagePath(
+                        state.medicines[i].localId,
+                        null,
+                      ),
+                      onPreviewPillImage: (path) =>
+                          _showImagePreview(context, path),
                       onRemove: () => viewModel.removeMedicine(
                         state.medicines[i].localId,
                       ),
@@ -248,6 +277,7 @@ class ReviewConfirmScreen extends ConsumerWidget {
   }
 
   Future<void> _handleSave(BuildContext context, WidgetRef ref) async {
+    final activeProfile = ref.read(activeProfileProvider);
     final savedCount = await ref
         .read(reviewConfirmViewModelProvider.notifier)
         .saveAndSchedule();
@@ -257,7 +287,7 @@ class ReviewConfirmScreen extends ConsumerWidget {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Saved $savedCount medicine${savedCount == 1 ? '' : 's'} and scheduled daily reminders.',
+          'Saved $savedCount medicine${savedCount == 1 ? '' : 's'} for ${activeProfile.name} and scheduled daily reminders.',
         ),
       ),
     );
@@ -266,7 +296,15 @@ class ReviewConfirmScreen extends ConsumerWidget {
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
-  void _showPrescriptionPreview(BuildContext context, String imagePath) {
+  void _showImagePreview(BuildContext context, String imagePath) {
+    final file = File(imagePath);
+    if (!file.existsSync()) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Image file could not be found.')),
+      );
+      return;
+    }
+
     showDialog<void>(
       context: context,
       builder: (dialogContext) => Dialog.fullscreen(
@@ -277,7 +315,14 @@ class ReviewConfirmScreen extends ConsumerWidget {
               child: InteractiveViewer(
                 minScale: 1,
                 maxScale: 4,
-                child: Image.file(File(imagePath)),
+                child: Image.file(
+                  file,
+                  errorBuilder: (_, _, _) => const Icon(
+                    Icons.broken_image_outlined,
+                    color: Colors.white70,
+                    size: 48,
+                  ),
+                ),
               ),
             ),
             Positioned(

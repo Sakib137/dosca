@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../../../app/theme/app_theme.dart';
@@ -5,7 +7,8 @@ import '../../../data/models/dose_log.dart';
 import '../../../data/models/today_dose_item.dart';
 
 /// Single medicine row inside a Morning / Afternoon / Night reminder section
-/// with immediate Taken and Skipped toggles.
+/// with optional pill strip thumbnail preview, low-stock alert badge,
+/// and immediate Taken / Skipped toggles.
 class DoseItemTile extends StatelessWidget {
   const DoseItemTile({
     super.key,
@@ -13,18 +16,29 @@ class DoseItemTile extends StatelessWidget {
     required this.onToggleTaken,
     required this.onToggleSkipped,
     required this.onStopMedicine,
+    this.onPreviewPillImage,
+    this.onEditMedicine,
   });
 
   final TodayDoseItem item;
   final VoidCallback onToggleTaken;
   final VoidCallback onToggleSkipped;
   final VoidCallback onStopMedicine;
+  final ValueChanged<String>? onPreviewPillImage;
+  final VoidCallback? onEditMedicine;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final med = item.medicine;
     final isTaken = item.status == DoseStatus.taken;
     final isSkipped = item.status == DoseStatus.skipped;
+
+    final pillPath = med.pillImagePath;
+    final hasPillImage =
+        pillPath != null &&
+        pillPath.isNotEmpty &&
+        File(pillPath).existsSync();
 
     final containerColor = switch (item.status) {
       DoseStatus.taken => const Color(0xFFF0FDF4),
@@ -52,12 +66,45 @@ class DoseItemTile extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (hasPillImage) ...[
+                GestureDetector(
+                  onTap: onPreviewPillImage == null
+                      ? null
+                      : () => onPreviewPillImage!(pillPath),
+                  child: Tooltip(
+                    message: 'Tap to inspect pill strip',
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.file(
+                        File(pillPath),
+                        width: 48,
+                        height: 48,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(
+                            Icons.medication_outlined,
+                            size: 22,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+              ],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      item.medicine.name,
+                      med.name,
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                         decoration: isTaken ? TextDecoration.lineThrough : null,
@@ -74,18 +121,25 @@ class DoseItemTile extends StatelessWidget {
                         _MetaPill(
                           icon: Icons.restaurant_outlined,
                           label:
-                              '${item.medicine.mealRelation.label} (${item.medicine.mealRelation.banglaLabel})',
+                              '${med.mealRelation.label} (${med.mealRelation.banglaLabel})',
                         ),
                         _MetaPill(
                           icon: Icons.calendar_today_outlined,
                           label: item.durationLabel,
                         ),
+                        if (med.isLowStock)
+                          _LowStockBadge(remainingCount: med.stockCount)
+                        else if (med.isStockTracked)
+                          _MetaPill(
+                            icon: Icons.inventory_2_outlined,
+                            label: '${med.stockCount} left',
+                          ),
                       ],
                     ),
-                    if (item.medicine.notes.isNotEmpty) ...[
+                    if (med.notes.isNotEmpty) ...[
                       const SizedBox(height: 6),
                       Text(
-                        item.medicine.notes,
+                        med.notes,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
@@ -97,12 +151,25 @@ class DoseItemTile extends StatelessWidget {
               PopupMenuButton<String>(
                 tooltip: 'Medicine options',
                 onSelected: (value) {
-                  if (value == 'stop') {
+                  if (value == 'edit') {
+                    onEditMedicine?.call();
+                  } else if (value == 'stop') {
                     onStopMedicine();
                   }
                 },
-                itemBuilder: (context) => const [
-                  PopupMenuItem<String>(
+                itemBuilder: (context) => [
+                  if (onEditMedicine != null)
+                    const PopupMenuItem<String>(
+                      value: 'edit',
+                      child: Row(
+                        children: [
+                          Icon(Icons.edit_outlined, size: 18),
+                          SizedBox(width: 8),
+                          Text('Edit photo & stock'),
+                        ],
+                      ),
+                    ),
+                  const PopupMenuItem<String>(
                     value: 'stop',
                     child: Row(
                       children: [
@@ -150,6 +217,43 @@ class DoseItemTile extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LowStockBadge extends StatelessWidget {
+  const _LowStockBadge({required this.remainingCount});
+
+  final int remainingCount;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEF3C7),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppTheme.lowConfidenceBorder),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.warning_amber_rounded,
+            size: 13,
+            color: Color(0xFFB45309),
+          ),
+          const SizedBox(width: 4),
+          Text(
+            'Low Stock ($remainingCount left)',
+            style: const TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF92400E),
+            ),
           ),
         ],
       ),

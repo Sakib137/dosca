@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../../data/models/dose_slot.dart';
@@ -17,8 +20,12 @@ class EditableMedicineCard extends StatefulWidget {
     required this.onToggleSlot,
     required this.onMealRelationChanged,
     required this.onDurationChanged,
+    required this.onStockCountChanged,
     required this.onNotesChanged,
+    required this.onAttachPillImage,
+    required this.onRemovePillImage,
     required this.onRemove,
+    this.onPreviewPillImage,
   });
 
   final int index;
@@ -27,8 +34,12 @@ class EditableMedicineCard extends StatefulWidget {
   final ValueChanged<DoseSlot> onToggleSlot;
   final ValueChanged<MealRelation> onMealRelationChanged;
   final ValueChanged<int> onDurationChanged;
+  final ValueChanged<int> onStockCountChanged;
   final ValueChanged<String> onNotesChanged;
+  final Future<void> Function(ImageSource source) onAttachPillImage;
+  final VoidCallback onRemovePillImage;
   final VoidCallback onRemove;
+  final ValueChanged<String>? onPreviewPillImage;
 
   @override
   State<EditableMedicineCard> createState() => _EditableMedicineCardState();
@@ -37,6 +48,7 @@ class EditableMedicineCard extends StatefulWidget {
 class _EditableMedicineCardState extends State<EditableMedicineCard> {
   late final TextEditingController _nameController;
   late final TextEditingController _durationController;
+  late final TextEditingController _stockController;
   late final TextEditingController _notesController;
 
   @override
@@ -47,6 +59,11 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
       text: widget.medicine.durationDays == 0
           ? ''
           : widget.medicine.durationDays.toString(),
+    );
+    _stockController = TextEditingController(
+      text: widget.medicine.stockCount == 0
+          ? ''
+          : widget.medicine.stockCount.toString(),
     );
     _notesController = TextEditingController(text: widget.medicine.notes);
   }
@@ -61,14 +78,52 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
         _durationController.text != expectedDurationText) {
       _durationController.text = expectedDurationText;
     }
+
+    final expectedStockText = widget.medicine.stockCount == 0
+        ? ''
+        : widget.medicine.stockCount.toString();
+    if (oldWidget.medicine.stockCount != widget.medicine.stockCount &&
+        _stockController.text != expectedStockText) {
+      _stockController.text = expectedStockText;
+    }
   }
 
   @override
   void dispose() {
     _nameController.dispose();
     _durationController.dispose();
+    _stockController.dispose();
     _notesController.dispose();
     super.dispose();
+  }
+
+  Future<void> _showPhotoSourceSheet() async {
+    final selectedSource = await showModalBottomSheet<ImageSource>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.camera_alt_outlined),
+              title: const Text('Take Photo with Camera'),
+              onTap: () => Navigator.of(sheetContext).pop(ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Choose from Gallery'),
+              onTap: () => Navigator.of(sheetContext).pop(ImageSource.gallery),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+
+    if (selectedSource != null) {
+      await widget.onAttachPillImage(selectedSource);
+    }
   }
 
   @override
@@ -76,6 +131,11 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
     final theme = Theme.of(context);
     final med = widget.medicine;
     final isLowConfidence = med.isLowConfidence;
+    final pillPath = med.pillImagePath;
+    final hasPillImage =
+        pillPath != null &&
+        pillPath.isNotEmpty &&
+        File(pillPath).existsSync();
 
     return Card(
       color: isLowConfidence ? AppTheme.lowConfidenceSurface : Colors.white,
@@ -309,9 +369,98 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
                 ),
               ],
             ),
+            const SizedBox(height: 14),
+
+            // 5. Optional Stock Count for Refill Tracking
+            TextField(
+              controller: _stockController,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: const InputDecoration(
+                labelText: 'Total Tablets/Units Bought',
+                hintText: 'Optional (leave empty or 0 for untracked)',
+                prefixIcon: Icon(Icons.inventory_2_outlined, size: 20),
+              ),
+              onChanged: (value) {
+                final parsed = int.tryParse(value.trim()) ?? 0;
+                widget.onStockCountChanged(parsed);
+              },
+            ),
             const SizedBox(height: 12),
 
-            // 5. Optional Doctor Notes
+            // 6. Optional Pill / Strip Photo Attachment
+            if (hasPillImage)
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppTheme.cardBorder),
+                ),
+                child: Row(
+                  children: [
+                    GestureDetector(
+                      onTap: widget.onPreviewPillImage == null
+                          ? null
+                          : () => widget.onPreviewPillImage!(pillPath),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Image.file(
+                          File(pillPath),
+                          width: 48,
+                          height: 48,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Container(
+                            width: 48,
+                            height: 48,
+                            color: const Color(0xFFE2E8F0),
+                            child: const Icon(Icons.broken_image_outlined),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Pill/Strip Photo Attached',
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            'Tap photo to preview',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _showPhotoSourceSheet,
+                      child: const Text('Change'),
+                    ),
+                    IconButton(
+                      onPressed: widget.onRemovePillImage,
+                      tooltip: 'Remove pill photo',
+                      icon: const Icon(Icons.close, size: 18),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ],
+                ),
+              )
+            else
+              OutlinedButton.icon(
+                onPressed: _showPhotoSourceSheet,
+                icon: const Icon(Icons.add_a_photo_outlined, size: 18),
+                label: const Text('Attach Pill/Strip Photo'),
+              ),
+            const SizedBox(height: 12),
+
+            // 7. Optional Doctor Notes
             TextField(
               controller: _notesController,
               decoration: const InputDecoration(

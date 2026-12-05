@@ -4,20 +4,39 @@ import 'package:sqflite/sqflite.dart';
 import '../../data/models/dose_log.dart';
 import '../../data/models/dose_slot.dart';
 import '../../data/models/medicine.dart';
+import '../../data/models/profile.dart';
 import '../constants/reminder_defaults.dart';
 
-/// Storage contract for medicines, daily notification schedules, and dose logs.
+/// Storage contract for profiles, medicines, daily notification schedules, and dose logs.
 abstract interface class MedicineStorage {
+  Future<List<Profile>> getProfiles();
+
+  Future<Profile> insertProfile(Profile profile);
+
   Future<List<({Medicine medicine, List<DoseSchedule> schedules})>>
   insertMedicinesWithSchedules(List<Medicine> medicines);
 
-  Future<List<Medicine>> getActiveMedicines();
+  Future<List<Medicine>> getActiveMedicines({int? profileId});
+
+  Future<Medicine?> getMedicineById(int medicineId);
+
+  Future<void> updateMedicine(Medicine medicine);
+
+  /// Adjusts `stock_count` by [delta] (`-1` or `+1`), clamping at `0` using
+  /// SQLite `MAX(0, stock_count + delta)`, and returns the updated [Medicine].
+  Future<Medicine?> adjustMedicineStock(int medicineId, int delta);
 
   Future<Map<int, List<DoseSchedule>>> getSchedulesForMedicines(
     List<int> medicineIds,
   );
 
-  Future<List<DoseLog>> getDoseLogsForDate(String doseDate);
+  Future<List<DoseLog>> getDoseLogsForDate(String doseDate, {int? profileId});
+
+  Future<List<DoseLog>> getDoseLogsInRange({
+    required String startDate,
+    required String endDate,
+    int? profileId,
+  });
 
   Future<void> setDoseStatus({
     required int medicineId,
@@ -34,8 +53,8 @@ abstract interface class MedicineStorage {
   Future<void> close();
 }
 
-/// Offline-first SQLite database helper storing medicines, notification schedules,
-/// and daily dose logs.
+/// Offline-first SQLite database helper storing family profiles, medicines,
+/// notification schedules, and daily dose logs.
 class AppDatabase implements MedicineStorage {
   AppDatabase({
     this._databaseFactory,
@@ -43,8 +62,9 @@ class AppDatabase implements MedicineStorage {
   });
 
   static const String _databaseName = 'dosca_reminders.db';
-  static const int _databaseVersion = 1;
+  static const int _databaseVersion = 2;
 
+  static const String profilesTable = 'profiles';
   static const String medicinesTable = 'medicines';
   static const String schedulesTable = 'dose_schedules';
   static const String doseLogsTable = 'dose_logs';
@@ -80,14 +100,29 @@ class AppDatabase implements MedicineStorage {
           await db.execute('PRAGMA foreign_keys = ON');
         },
         onCreate: _onCreate,
+        onUpgrade: _onUpgrade,
       ),
     );
   }
 
   Future<void> _onCreate(Database db, int version) async {
     await db.execute('''
+      CREATE TABLE $profilesTable (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        relation TEXT DEFAULT 'Self'
+      )
+    ''');
+
+    await db.execute('''
+      INSERT OR IGNORE INTO $profilesTable (id, name, relation)
+      VALUES (1, 'Self', 'Self')
+    ''');
+
+    await db.execute('''
       CREATE TABLE $medicinesTable (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        profile_id INTEGER NOT NULL DEFAULT 1,
         name TEXT NOT NULL,
         morning INTEGER NOT NULL DEFAULT 0 CHECK (morning IN (0, 1)),
         afternoon INTEGER NOT NULL DEFAULT 0 CHECK (afternoon IN (0, 1)),
@@ -96,8 +131,12 @@ class AppDatabase implements MedicineStorage {
         duration_days INTEGER NOT NULL DEFAULT 0,
         start_date TEXT NOT NULL,
         notes TEXT NOT NULL DEFAULT '',
+        pill_image_path TEXT,
+        stock_count INTEGER DEFAULT 0,
+        low_stock_threshold INTEGER DEFAULT 3,
         is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (profile_id) REFERENCES $profilesTable (id) ON DELETE CASCADE
       )
     ''');
 
@@ -128,11 +167,88 @@ class AppDatabase implements MedicineStorage {
     ''');
 
     await db.execute(
+      'CREATE INDEX idx_medicines_profile_id ON $medicinesTable (profile_id)',
+    );
+    await db.execute(
       'CREATE INDEX idx_schedules_medicine_id ON $schedulesTable (medicine_id)',
     );
     await db.execute(
       'CREATE INDEX idx_dose_logs_date ON $doseLogsTable (dose_date)',
     );
+  }
+
+  /// Safely upgrades existing v1 databases to v2 without losing any data.
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS $profilesTable (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          relation TEXT DEFAULT 'Self'
+        )
+      ''');
+
+      await db.execute('''
+        INSERT OR IGNORE INTO $profilesTable (id, name, relation)
+        VALUES (1, 'Self', 'Self')
+      ''');
+
+      final existingColumns = await _getTableColumns(db, medicinesTable);
+
+      if (!existingColumns.contains('profile_id')) {
+        await db.execute(
+          'ALTER TABLE $medicinesTable ADD COLUMN profile_id INTEGER NOT NULL DEFAULT 1',
+        );
+      }
+      if (!existingColumns.contains('pill_image_path')) {
+        await db.execute(
+          'ALTER TABLE $medicinesTable ADD COLUMN pill_image_path TEXT',
+        );
+      }
+      if (!existingColumns.contains('stock_count')) {
+        await db.execute(
+          'ALTER TABLE $medicinesTable ADD COLUMN stock_count INTEGER DEFAULT 0',
+        );
+      }
+      if (!existingColumns.contains('low_stock_threshold')) {
+        await db.execute(
+          'ALTER TABLE $medicinesTable ADD COLUMN low_stock_threshold INTEGER DEFAULT 3',
+        );
+      }
+
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_medicines_profile_id ON $medicinesTable (profile_id)',
+      );
+    }
+  }
+
+  Future<Set<String>> _getTableColumns(Database db, String tableName) async {
+    final rows = await db.rawQuery('PRAGMA table_info($tableName)');
+    return {
+      for (final row in rows)
+        if (row['name'] is String) row['name']! as String,
+    };
+  }
+
+  @override
+  Future<List<Profile>> getProfiles() async {
+    final db = await database;
+    final rows = await db.query(profilesTable, orderBy: 'id ASC');
+    if (rows.isEmpty) {
+      await db.execute('''
+        INSERT OR IGNORE INTO $profilesTable (id, name, relation)
+        VALUES (1, 'Self', 'Self')
+      ''');
+      return const [Profile(id: 1, name: 'Self', relation: 'Self')];
+    }
+    return rows.map(Profile.fromMap).toList();
+  }
+
+  @override
+  Future<Profile> insertProfile(Profile profile) async {
+    final db = await database;
+    final id = await db.insert(profilesTable, profile.toMap());
+    return profile.copyWith(id: id);
   }
 
   /// Inserts a batch of medicines along with their default daily [DoseSchedule]
@@ -180,17 +296,80 @@ class AppDatabase implements MedicineStorage {
     });
   }
 
-  /// Returns all active medicines ordered from newest to oldest.
+  /// Returns active medicines (optionally scoped to [profileId]) ordered from newest to oldest.
   @override
-  Future<List<Medicine>> getActiveMedicines() async {
+  Future<List<Medicine>> getActiveMedicines({int? profileId}) async {
     final db = await database;
+    final where = profileId == null
+        ? 'is_active = ?'
+        : 'is_active = ? AND profile_id = ?';
+    final whereArgs = profileId == null ? const [1] : [1, profileId];
     final rows = await db.query(
       medicinesTable,
-      where: 'is_active = ?',
-      whereArgs: const [1],
+      where: where,
+      whereArgs: whereArgs,
       orderBy: 'created_at DESC, id DESC',
     );
     return rows.map(Medicine.fromMap).toList();
+  }
+
+  @override
+  Future<Medicine?> getMedicineById(int medicineId) async {
+    final db = await database;
+    final rows = await db.query(
+      medicinesTable,
+      where: 'id = ?',
+      whereArgs: [medicineId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return Medicine.fromMap(rows.first);
+  }
+
+  @override
+  Future<void> updateMedicine(Medicine medicine) async {
+    final id = medicine.id;
+    if (id == null) return;
+    final db = await database;
+    await db.update(
+      medicinesTable,
+      {
+        'name': medicine.name.trim(),
+        'pill_image_path': medicine.pillImagePath,
+        'stock_count': medicine.stockCount < 0 ? 0 : medicine.stockCount,
+        'low_stock_threshold': medicine.lowStockThreshold < 1
+            ? ReminderDefaults.defaultLowStockThreshold
+            : medicine.lowStockThreshold,
+        'notes': medicine.notes.trim(),
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  @override
+  Future<Medicine?> adjustMedicineStock(int medicineId, int delta) async {
+    final db = await database;
+    if (delta < 0) {
+      await db.rawUpdate(
+        '''
+        UPDATE $medicinesTable
+        SET stock_count = MAX(0, COALESCE(stock_count, 0) + ?)
+        WHERE id = ? AND COALESCE(stock_count, 0) > 0
+        ''',
+        [delta, medicineId],
+      );
+    } else if (delta > 0) {
+      await db.rawUpdate(
+        '''
+        UPDATE $medicinesTable
+        SET stock_count = MAX(0, COALESCE(stock_count, 0) + ?)
+        WHERE id = ?
+        ''',
+        [delta, medicineId],
+      );
+    }
+    return getMedicineById(medicineId);
   }
 
   /// Returns all schedules grouped by `medicineId`.
@@ -215,14 +394,61 @@ class AppDatabase implements MedicineStorage {
     return grouped;
   }
 
-  /// Returns all persisted dose logs for a given local date key (`YYYY-MM-DD`).
+  /// Returns persisted dose logs for a given local date key (`YYYY-MM-DD`),
+  /// optionally filtered to a single family [profileId].
   @override
-  Future<List<DoseLog>> getDoseLogsForDate(String doseDate) async {
+  Future<List<DoseLog>> getDoseLogsForDate(
+    String doseDate, {
+    int? profileId,
+  }) async {
     final db = await database;
-    final rows = await db.query(
-      doseLogsTable,
-      where: 'dose_date = ?',
-      whereArgs: [doseDate],
+    if (profileId == null) {
+      final rows = await db.query(
+        doseLogsTable,
+        where: 'dose_date = ?',
+        whereArgs: [doseDate],
+      );
+      return rows.map(DoseLog.fromMap).toList();
+    }
+
+    final rows = await db.rawQuery(
+      '''
+      SELECT dl.*
+      FROM $doseLogsTable dl
+      INNER JOIN $medicinesTable m ON m.id = dl.medicine_id
+      WHERE dl.dose_date = ? AND m.profile_id = ?
+      ''',
+      [doseDate, profileId],
+    );
+    return rows.map(DoseLog.fromMap).toList();
+  }
+
+  /// Returns persisted dose logs across an inclusive `[startDate, endDate]`
+  /// range (`YYYY-MM-DD`), optionally scoped to [profileId].
+  @override
+  Future<List<DoseLog>> getDoseLogsInRange({
+    required String startDate,
+    required String endDate,
+    int? profileId,
+  }) async {
+    final db = await database;
+    if (profileId == null) {
+      final rows = await db.query(
+        doseLogsTable,
+        where: 'dose_date >= ? AND dose_date <= ?',
+        whereArgs: [startDate, endDate],
+      );
+      return rows.map(DoseLog.fromMap).toList();
+    }
+
+    final rows = await db.rawQuery(
+      '''
+      SELECT dl.*
+      FROM $doseLogsTable dl
+      INNER JOIN $medicinesTable m ON m.id = dl.medicine_id
+      WHERE dl.dose_date >= ? AND dl.dose_date <= ? AND m.profile_id = ?
+      ''',
+      [startDate, endDate, profileId],
     );
     return rows.map(DoseLog.fromMap).toList();
   }

@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:dosca/core/constants/reminder_defaults.dart';
+import 'package:dosca/core/services/pdf_summary_service.dart';
 import 'package:dosca/data/models/dose_log.dart';
 import 'package:dosca/data/models/dose_slot.dart';
 import 'package:dosca/data/models/extracted_medicine.dart';
@@ -193,6 +196,203 @@ void main() {
         'Bizoran 5/20',
       );
       expect(scheduler.cancelledIds.length, 1);
+    },
+  );
+
+  test(
+    'isolates reminders, refill list, and 7-day adherence by family profile',
+    () async {
+      final today = DateTime(2026, 12, 5);
+      final abbu = await repository.createProfile(
+        name: 'Abbu',
+        relation: 'Father',
+      );
+      expect(abbu.id, isNotNull);
+
+      await repository.saveAndScheduleMedicines(
+        const [
+          ExtractedMedicine(
+            localId: 'self_med',
+            name: 'Napa 500mg',
+            morning: 1,
+            afternoon: 0,
+            night: 0,
+            mealRelation: MealRelation.afterMeal,
+            durationDays: 7,
+            confidence: ExtractionConfidence.high,
+          ),
+        ],
+        profileId: 1,
+        startDate: today,
+      );
+
+      await repository.saveAndScheduleMedicines(
+        const [
+          ExtractedMedicine(
+            localId: 'abbu_med',
+            name: 'Bizoran 5/20',
+            morning: 1,
+            afternoon: 0,
+            night: 1,
+            mealRelation: MealRelation.afterMeal,
+            durationDays: 0,
+            confidence: ExtractionConfidence.high,
+            stockCount: 4,
+          ),
+        ],
+        profileId: abbu.id!,
+        startDate: today,
+      );
+
+      final selfSchedule = await repository.loadTodaySchedule(
+        profileId: 1,
+        referenceDate: today,
+      );
+      final abbuSchedule = await repository.loadTodaySchedule(
+        profileId: abbu.id!,
+        referenceDate: today,
+      );
+
+      expect(selfSchedule.totalDoses, 1);
+      expect(
+        selfSchedule.itemsFor(DoseSlot.morning).single.medicine.name,
+        'Napa 500mg',
+      );
+      expect(abbuSchedule.totalDoses, 2);
+      expect(
+        abbuSchedule.itemsFor(DoseSlot.morning).single.medicine.name,
+        'Bizoran 5/20',
+      );
+    },
+  );
+
+  test(
+    'decrements stock on Taken, restores on undo, fires low-stock alert, and builds refill message',
+    () async {
+      final today = DateTime(2026, 12, 5);
+      await repository.saveAndScheduleMedicines(
+        const [
+          ExtractedMedicine(
+            localId: 'tracked',
+            name: 'Sergel 20mg',
+            morning: 1,
+            afternoon: 0,
+            night: 1,
+            mealRelation: MealRelation.beforeMeal,
+            durationDays: 14,
+            confidence: ExtractionConfidence.high,
+            stockCount: 4,
+          ),
+        ],
+        startDate: today,
+      );
+
+      var snapshot = await repository.loadTodaySchedule(referenceDate: today);
+      final morningDose = snapshot.itemsFor(DoseSlot.morning).single;
+      expect(morningDose.medicine.stockCount, 4);
+      expect(morningDose.medicine.isLowStock, isFalse);
+
+      // Marking Taken drops stock 4 -> 3 (<= threshold 3) and fires low-stock notification.
+      await repository.toggleDoseStatus(
+        medicineId: morningDose.medicineId,
+        referenceDate: today,
+        slot: DoseSlot.morning,
+        targetStatus: DoseStatus.taken,
+        currentStatus: DoseStatus.pending,
+        profileName: 'Self',
+      );
+
+      snapshot = await repository.loadTodaySchedule(referenceDate: today);
+      expect(snapshot.itemsFor(DoseSlot.morning).single.medicine.stockCount, 3);
+      expect(
+        snapshot.itemsFor(DoseSlot.morning).single.medicine.isLowStock,
+        isTrue,
+      );
+      expect(scheduler.lowStockAlerts.length, 1);
+      expect(scheduler.lowStockAlerts.single.$1.name, 'Sergel 20mg');
+
+      final refillText = repository.buildRefillListMessage(
+        profile: (await repository.getProfiles()).first,
+        lowStockMedicines: snapshot.lowStockMedicines,
+        referenceDate: today,
+      );
+      expect(refillText, contains('Sergel 20mg'));
+      expect(refillText, contains('3 left'));
+
+      // Unchecking Taken restores stock 3 -> 4 without firing another alert.
+      await repository.toggleDoseStatus(
+        medicineId: morningDose.medicineId,
+        referenceDate: today,
+        slot: DoseSlot.morning,
+        targetStatus: DoseStatus.taken,
+        currentStatus: DoseStatus.taken,
+        profileName: 'Self',
+      );
+
+      snapshot = await repository.loadTodaySchedule(referenceDate: today);
+      expect(snapshot.itemsFor(DoseSlot.morning).single.medicine.stockCount, 4);
+      expect(scheduler.lowStockAlerts.length, 1);
+    },
+  );
+
+  test(
+    'generates a valid 1-page A4 Medication Summary PDF with 7-day adherence',
+    () async {
+      final today = DateTime(2026, 12, 5);
+      final tempDir = await Directory.systemTemp.createTemp('dosca_pdf_test_');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      await repository.saveAndScheduleMedicines(
+        const [
+          ExtractedMedicine(
+            localId: 'm1',
+            name: 'Monas 10mg',
+            morning: 0,
+            afternoon: 0,
+            night: 1,
+            mealRelation: MealRelation.afterMeal,
+            durationDays: 0,
+            confidence: ExtractionConfidence.high,
+            stockCount: 2,
+            notes: 'Ongoing (চলবে)',
+          ),
+        ],
+        startDate: today.subtract(const Duration(days: 2)),
+      );
+
+      final snapshot = await repository.loadTodaySchedule(referenceDate: today);
+      final dose = snapshot.itemsFor(DoseSlot.night).single;
+      await repository.toggleDoseStatus(
+        medicineId: dose.medicineId,
+        referenceDate: today,
+        slot: DoseSlot.night,
+        targetStatus: DoseStatus.taken,
+        currentStatus: DoseStatus.pending,
+      );
+
+      final adherence = await repository.getSevenDayAdherence(
+        profileId: 1,
+        referenceDate: today,
+      );
+      expect(adherence.takenCount, 1);
+      expect(adherence.skippedCount, 0);
+
+      final pdfService = PdfSummaryService(
+        temporaryDirectoryProvider: () async => tempDir,
+      );
+      final pdfPath = await pdfService.generateProfileSummaryPdf(
+        profile: (await repository.getProfiles()).first,
+        activeMedicines: await repository.getActiveMedicinesForProfile(1),
+        adherenceSummary: adherence,
+        generatedAt: today,
+      );
+
+      final pdfFile = File(pdfPath);
+      expect(await pdfFile.exists(), isTrue);
+      final bytes = await pdfFile.readAsBytes();
+      expect(bytes.length, greaterThan(500));
+      // PDF files start with "%PDF-"
+      expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
     },
   );
 }

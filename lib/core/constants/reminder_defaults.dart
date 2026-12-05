@@ -12,11 +12,18 @@ abstract final class ReminderDefaults {
   static const int nightMinute = 30;
 
   static const String defaultTimezone = 'Asia/Dhaka';
+  static const int defaultLowStockThreshold = 3;
 
   /// Generates a deterministic, collision-free 32-bit notification ID
   /// for a `(medicineId, slot)` pair.
   static int notificationIdFor(int medicineId, DoseSlot slot) {
     return medicineId * 10 + slot.slotIndex;
+  }
+
+  /// Generates a deterministic notification ID for low-stock refill alerts
+  /// without colliding with daily dose reminder IDs.
+  static int lowStockNotificationIdFor(int medicineId) {
+    return 1000000 + medicineId;
   }
 
   /// Formats a [DateTime] into a timezone-independent local date key `YYYY-MM-DD`.

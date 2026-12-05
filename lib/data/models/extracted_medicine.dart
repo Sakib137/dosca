@@ -1,3 +1,4 @@
+import '../../core/constants/reminder_defaults.dart';
 import 'meal_relation.dart';
 
 /// Confidence reported by Gemini when extracting a medicine line.
@@ -31,6 +32,9 @@ class ExtractedMedicine {
     required this.durationDays,
     required this.confidence,
     this.notes = '',
+    this.pillImagePath,
+    this.stockCount = 0,
+    this.lowStockThreshold = ReminderDefaults.defaultLowStockThreshold,
   });
 
   final String localId;
@@ -44,6 +48,9 @@ class ExtractedMedicine {
   final int durationDays;
   final ExtractionConfidence confidence;
   final String notes;
+  final String? pillImagePath;
+  final int stockCount;
+  final int lowStockThreshold;
 
   bool get isLowConfidence => confidence == ExtractionConfidence.low;
   bool get isOngoing => durationDays <= 0;
@@ -94,6 +101,9 @@ class ExtractedMedicine {
       'duration_days': durationDays,
       'confidence': confidence.apiValue,
       'notes': notes,
+      if (pillImagePath != null) 'pill_image_path': pillImagePath,
+      'stock_count': stockCount,
+      'low_stock_threshold': lowStockThreshold,
     };
   }
 
@@ -107,6 +117,10 @@ class ExtractedMedicine {
     int? durationDays,
     ExtractionConfidence? confidence,
     String? notes,
+    String? pillImagePath,
+    bool clearPillImagePath = false,
+    int? stockCount,
+    int? lowStockThreshold,
   }) {
     return ExtractedMedicine(
       localId: localId ?? this.localId,
@@ -118,6 +132,11 @@ class ExtractedMedicine {
       durationDays: durationDays ?? this.durationDays,
       confidence: confidence ?? this.confidence,
       notes: notes ?? this.notes,
+      pillImagePath: clearPillImagePath
+          ? null
+          : (pillImagePath ?? this.pillImagePath),
+      stockCount: stockCount ?? this.stockCount,
+      lowStockThreshold: lowStockThreshold ?? this.lowStockThreshold,
     );
   }
 

@@ -2,11 +2,13 @@ import '../../core/constants/reminder_defaults.dart';
 import 'dose_slot.dart';
 import 'extracted_medicine.dart';
 import 'meal_relation.dart';
+import 'profile.dart';
 
 /// Persisted medicine record stored in SQLite (`medicines` table).
 class Medicine {
   const Medicine({
     this.id,
+    this.profileId = Profile.defaultProfileId,
     required this.name,
     required this.morning,
     required this.afternoon,
@@ -15,11 +17,15 @@ class Medicine {
     required this.durationDays,
     required this.startDate,
     this.notes = '',
+    this.pillImagePath,
+    this.stockCount = 0,
+    this.lowStockThreshold = ReminderDefaults.defaultLowStockThreshold,
     this.isActive = true,
     required this.createdAt,
   });
 
   final int? id;
+  final int profileId;
   final String name;
   final int morning;
   final int afternoon;
@@ -32,10 +38,17 @@ class Medicine {
   /// Local start date formatted as `YYYY-MM-DD`.
   final String startDate;
   final String notes;
+  final String? pillImagePath;
+
+  /// Remaining tablets/units in stock. `0` means untracked (or depleted).
+  final int stockCount;
+  final int lowStockThreshold;
   final bool isActive;
   final DateTime createdAt;
 
   bool get isOngoing => durationDays <= 0;
+  bool get isStockTracked => stockCount > 0;
+  bool get isLowStock => stockCount > 0 && stockCount <= lowStockThreshold;
   String get dosagePattern => '$morning+$afternoon+$night';
 
   List<DoseSlot> get activeSlots => [
@@ -77,10 +90,13 @@ class Medicine {
   factory Medicine.fromDraft(
     ExtractedMedicine draft, {
     required DateTime startDate,
+    int profileId = Profile.defaultProfileId,
     DateTime? createdAt,
   }) {
     final now = createdAt ?? DateTime.now();
+    final trimmedPillPath = draft.pillImagePath?.trim();
     return Medicine(
+      profileId: profileId,
       name: draft.name.trim(),
       morning: draft.morning > 0 ? 1 : 0,
       afternoon: draft.afternoon > 0 ? 1 : 0,
@@ -89,14 +105,27 @@ class Medicine {
       durationDays: draft.durationDays < 0 ? 0 : draft.durationDays,
       startDate: ReminderDefaults.formatDateKey(startDate),
       notes: draft.notes.trim(),
+      pillImagePath: (trimmedPillPath == null || trimmedPillPath.isEmpty)
+          ? null
+          : trimmedPillPath,
+      stockCount: draft.stockCount < 0 ? 0 : draft.stockCount,
+      lowStockThreshold: draft.lowStockThreshold < 1
+          ? ReminderDefaults.defaultLowStockThreshold
+          : draft.lowStockThreshold,
       isActive: true,
       createdAt: now,
     );
   }
 
   factory Medicine.fromMap(Map<String, Object?> map) {
+    final rawPillPath = (map['pill_image_path'] as String?)?.trim();
+    final rawStock = map['stock_count'] as int? ?? 0;
+    final rawThreshold =
+        map['low_stock_threshold'] as int? ??
+        ReminderDefaults.defaultLowStockThreshold;
     return Medicine(
       id: map['id'] as int?,
+      profileId: map['profile_id'] as int? ?? Profile.defaultProfileId,
       name: map['name'] as String,
       morning: (map['morning'] as int? ?? 0) > 0 ? 1 : 0,
       afternoon: (map['afternoon'] as int? ?? 0) > 0 ? 1 : 0,
@@ -105,6 +134,13 @@ class Medicine {
       durationDays: map['duration_days'] as int? ?? 0,
       startDate: map['start_date'] as String,
       notes: map['notes'] as String? ?? '',
+      pillImagePath: (rawPillPath == null || rawPillPath.isEmpty)
+          ? null
+          : rawPillPath,
+      stockCount: rawStock < 0 ? 0 : rawStock,
+      lowStockThreshold: rawThreshold < 1
+          ? ReminderDefaults.defaultLowStockThreshold
+          : rawThreshold,
       isActive: (map['is_active'] as int? ?? 1) == 1,
       createdAt:
           DateTime.tryParse(map['created_at'] as String? ?? '') ??
@@ -115,6 +151,7 @@ class Medicine {
   Map<String, Object?> toMap() {
     return {
       if (id != null) 'id': id,
+      'profile_id': profileId,
       'name': name,
       'morning': morning,
       'afternoon': afternoon,
@@ -123,6 +160,9 @@ class Medicine {
       'duration_days': durationDays,
       'start_date': startDate,
       'notes': notes,
+      'pill_image_path': pillImagePath,
+      'stock_count': stockCount,
+      'low_stock_threshold': lowStockThreshold,
       'is_active': isActive ? 1 : 0,
       'created_at': createdAt.toIso8601String(),
     };
@@ -130,6 +170,7 @@ class Medicine {
 
   Medicine copyWith({
     int? id,
+    int? profileId,
     String? name,
     int? morning,
     int? afternoon,
@@ -138,11 +179,16 @@ class Medicine {
     int? durationDays,
     String? startDate,
     String? notes,
+    String? pillImagePath,
+    bool clearPillImagePath = false,
+    int? stockCount,
+    int? lowStockThreshold,
     bool? isActive,
     DateTime? createdAt,
   }) {
     return Medicine(
       id: id ?? this.id,
+      profileId: profileId ?? this.profileId,
       name: name ?? this.name,
       morning: morning ?? this.morning,
       afternoon: afternoon ?? this.afternoon,
@@ -151,6 +197,11 @@ class Medicine {
       durationDays: durationDays ?? this.durationDays,
       startDate: startDate ?? this.startDate,
       notes: notes ?? this.notes,
+      pillImagePath: clearPillImagePath
+          ? null
+          : (pillImagePath ?? this.pillImagePath),
+      stockCount: stockCount ?? this.stockCount,
+      lowStockThreshold: lowStockThreshold ?? this.lowStockThreshold,
       isActive: isActive ?? this.isActive,
       createdAt: createdAt ?? this.createdAt,
     );

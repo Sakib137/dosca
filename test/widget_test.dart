@@ -1,8 +1,11 @@
 import 'package:dosca/app/app.dart';
 import 'package:dosca/app/providers.dart';
 import 'package:dosca/app/theme/app_theme.dart';
+import 'package:dosca/core/constants/reminder_defaults.dart';
 import 'package:dosca/data/models/extracted_medicine.dart';
 import 'package:dosca/data/models/meal_relation.dart';
+import 'package:dosca/data/models/medicine.dart';
+import 'package:dosca/features/reminders/view_models/today_reminders_view_model.dart';
 import 'package:dosca/features/review/view_models/review_confirm_view_model.dart';
 import 'package:dosca/features/review/views/review_confirm_screen.dart';
 import 'package:dosca/features/scan/views/scan_crop_screen.dart';
@@ -89,6 +92,8 @@ void main() {
       expect(find.text(ReviewConfirmScreen.safetyDisclaimer), findsOneWidget);
       expect(find.text('Low confidence — double-check'), findsOneWidget);
       expect(find.text('1+0+1'), findsOneWidget);
+      expect(find.text('Total Tablets/Units Bought'), findsOneWidget);
+      expect(find.text('Attach Pill/Strip Photo'), findsOneWidget);
 
       final lowConfidenceCard = tester.widget<Card>(find.byType(Card).first);
       final cardShape = lowConfidenceCard.shape! as RoundedRectangleBorder;
@@ -116,6 +121,79 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('1 of 2 taken'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Home screen supports adding/switching family profiles and shows Low Stock badge without crashing on missing pill photo',
+    (tester) async {
+      final storage = InMemoryMedicineStorage();
+      final scheduler = FakeNotificationScheduler();
+
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(storage),
+          notificationSchedulerProvider.overrideWithValue(scheduler),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const DoscaApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Default Self chip and Add chip are shown.
+      expect(find.text('Self'), findsOneWidget);
+      expect(find.text('Add'), findsOneWidget);
+      expect(find.byTooltip('Export PDF'), findsOneWidget);
+
+      // Tap "+ Add" to create a new profile "Abbu" (Father).
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Add Family Profile'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).first, 'Abbu');
+      await tester.enterText(find.byType(TextField).last, 'Father');
+      await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Abbu (Father)'), findsOneWidget);
+
+      // Save a low-stock medicine with a non-existent pill photo path under Abbu (id 2)
+      // to verify Low Stock badge, Refill button, and missing-file resilience.
+      final now = DateTime.now();
+      await storage.insertMedicinesWithSchedules([
+        Medicine(
+          profileId: 2,
+          name: 'Bizoran 5/20',
+          morning: 1,
+          afternoon: 0,
+          night: 0,
+          mealRelation: MealRelation.afterMeal,
+          durationDays: 0,
+          startDate: ReminderDefaults.formatDateKey(now),
+          pillImagePath: '/nonexistent/path/pill_strip.jpg',
+          stockCount: 2,
+          lowStockThreshold: 3,
+          createdAt: now,
+        ),
+      ]);
+      await container.read(todayRemindersProvider.notifier).refresh();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Bizoran 5/20'), findsOneWidget);
+      expect(find.text('Low Stock (2 left)'), findsOneWidget);
+      expect(find.text('Refill (1)'), findsOneWidget);
+
+      // Switching back to Self isolates reminders per profile.
+      await tester.tap(find.text('Self'));
+      await tester.pumpAndSettle();
+      expect(find.text('Bizoran 5/20'), findsNothing);
+      expect(find.text('No medicine reminders yet'), findsOneWidget);
     },
   );
 }
