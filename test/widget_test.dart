@@ -36,8 +36,14 @@ void main() {
       expect(find.text("Today's Reminders"), findsOneWidget);
       expect(find.text('No medicine reminders yet'), findsOneWidget);
 
-      // Tap (+) FAB to open Screen 1: Scan & Crop
+      // Tap (+) FAB to open bottom sheet with Scan Prescription & Add Manually
       await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Scan Prescription'), findsOneWidget);
+      expect(find.text('Add Manually'), findsOneWidget);
+
+      await tester.tap(find.text('Scan Prescription'));
       await tester.pumpAndSettle();
 
       expect(find.text('Scan Prescription'), findsOneWidget);
@@ -116,18 +122,20 @@ void main() {
 
       expect(find.text('Sergel 20mg'), findsAtLeastNWidgets(1));
       expect(find.text('0 of 2 taken'), findsOneWidget);
-      expect(find.text('8:30 AM'), findsAtLeastNWidgets(1));
+      // Before-meal Sergel fires 30 min earlier by default: 8:30 AM -> 8:00 AM.
+      expect(find.text('8:00 AM'), findsAtLeastNWidgets(1));
 
       await tester.tap(find.text('Taken').first);
       await tester.pumpAndSettle();
 
       expect(find.text('1 of 2 taken'), findsOneWidget);
 
-      // Scroll down to verify the Night dose is also scheduled and visible.
-      await tester.drag(find.byType(ListView).last, const Offset(0, -400));
+      // Tap Night filter pill to focus only on Night doses (zero scrolling needed)
+      await tester.tap(find.text('Night'));
       await tester.pumpAndSettle();
       expect(find.text('Night (রাত)'), findsOneWidget);
-      expect(find.text('9:30 PM'), findsAtLeastNWidgets(1));
+      expect(find.text('9:00 PM'), findsAtLeastNWidgets(1));
+      expect(find.text('Morning (সকাল)'), findsNothing);
     },
   );
 
@@ -155,22 +163,12 @@ void main() {
 
       // Default Self chip and Add chip are shown.
       expect(find.text('Self'), findsOneWidget);
-      expect(find.text('Add'), findsOneWidget);
-      expect(find.byTooltip('Reminder Times'), findsOneWidget);
+      expect(find.widgetWithText(ActionChip, 'Add'), findsOneWidget);
       expect(find.byTooltip('Export PDF'), findsOneWidget);
+      expect(find.byTooltip('Settings'), findsOneWidget);
 
-      // Opening Reminder Times dialog shows Morning, Afternoon, and Night times.
-      await tester.tap(find.byTooltip('Reminder Times'));
-      await tester.pumpAndSettle();
-      expect(find.text('Reminder Times'), findsOneWidget);
-      expect(find.text('8:30 AM'), findsOneWidget);
-      expect(find.text('2:00 PM'), findsOneWidget);
-      expect(find.text('9:30 PM'), findsOneWidget);
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-
-      // Tap "+ Add" to create a new profile "Abbu" (Father).
-      await tester.tap(find.text('Add'));
+      // Tap "+ Add" chip to create a new profile "Abbu" (Father).
+      await tester.tap(find.widgetWithText(ActionChip, 'Add'));
       await tester.pumpAndSettle();
 
       expect(find.text('Add Family Profile'), findsOneWidget);
@@ -212,6 +210,66 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Bizoran 5/20'), findsNothing);
       expect(find.text('No medicine reminders yet'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Add Manually saves medicine without Gemini and Settings toggles Bangla live across screens',
+    (tester) async {
+      final storage = InMemoryMedicineStorage();
+      final scheduler = FakeNotificationScheduler();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(storage),
+            notificationSchedulerProvider.overrideWithValue(scheduler),
+          ],
+          child: const DoscaApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Add Manually via FAB bottom sheet
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add Manually'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Add Manually'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Medicine Name'),
+        'Napa Extra 500mg',
+      );
+      await tester.tap(find.text('Save & Schedule'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Napa Extra 500mg'), findsAtLeastNWidgets(1));
+
+      // 2. Open Settings and toggle Language to Bangla (বাংলা)
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('Alarm Times'), findsOneWidget);
+
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+
+      expect(find.text('সেটিংস'), findsOneWidget);
+      expect(find.text('অ্যালার্মের সময়'), findsOneWidget);
+
+      // Scroll down to verify Backup & Restore card is also translated live.
+      await tester.drag(find.byType(ListView), const Offset(0, -450));
+      await tester.pumpAndSettle();
+      expect(find.text('ব্যাকআপ ও রিস্টোর'), findsOneWidget);
+
+      // Navigate back to Home and verify Bangla updates live without restarting
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.text('আজকের ওষুধের রিমাইন্ডার'), findsOneWidget);
+      expect(find.text('খাওয়া হয়েছে'), findsAtLeastNWidgets(1));
     },
   );
 }

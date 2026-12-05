@@ -6,6 +6,8 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../../core/constants/reminder_defaults.dart';
+import '../../../core/localization/app_strings.dart';
+import '../../../core/services/settings_service.dart';
 import '../../../data/models/dose_slot.dart';
 import '../../../data/models/extracted_medicine.dart';
 import '../../../data/models/meal_relation.dart';
@@ -19,6 +21,8 @@ class EditableMedicineCard extends StatefulWidget {
     required this.index,
     required this.medicine,
     required this.activeProfile,
+    this.settings = const AppSettings(),
+    this.strings = const AppStrings('en'),
     required this.onNameChanged,
     required this.onToggleSlot,
     required this.onSlotTimeChanged,
@@ -35,6 +39,8 @@ class EditableMedicineCard extends StatefulWidget {
   final int index;
   final ExtractedMedicine medicine;
   final Profile activeProfile;
+  final AppSettings settings;
+  final AppStrings strings;
   final ValueChanged<String> onNameChanged;
   final ValueChanged<DoseSlot> onToggleSlot;
   final void Function(DoseSlot slot, int hour, int minute) onSlotTimeChanged;
@@ -105,7 +111,11 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
 
   ({int hour, int minute}) _effectiveTimeFor(DoseSlot slot) {
     return widget.medicine.customSlotTimes[slot] ??
-        widget.activeProfile.timeForSlot(slot);
+        widget.settings.effectiveAlarmTime(
+          slot: slot,
+          mealRelation: widget.medicine.mealRelation,
+          baseOverride: widget.activeProfile.timeForSlot(slot),
+        );
   }
 
   Future<void> _pickSlotTime(DoseSlot slot) async {
@@ -113,7 +123,7 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
     final picked = await showTimePicker(
       context: context,
       initialTime: TimeOfDay(hour: current.hour, minute: current.minute),
-      helpText: '${slot.label} reminder time',
+      helpText: '${widget.strings.slotName(slot)} — ${widget.strings.reminderTimes}',
     );
     if (picked != null) {
       widget.onSlotTimeChanged(slot, picked.hour, picked.minute);
@@ -121,6 +131,7 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
   }
 
   Future<void> _showPhotoSourceSheet() async {
+    final s = widget.strings;
     final selectedSource = await showModalBottomSheet<ImageSource>(
       context: context,
       showDragHandle: true,
@@ -130,12 +141,12 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
           children: [
             ListTile(
               leading: const Icon(Icons.camera_alt_outlined),
-              title: const Text('Take Photo with Camera'),
+              title: Text(s.takePhotoCamera),
               onTap: () => Navigator.of(sheetContext).pop(ImageSource.camera),
             ),
             ListTile(
               leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('Choose from Gallery'),
+              title: Text(s.chooseFromGallery),
               onTap: () => Navigator.of(sheetContext).pop(ImageSource.gallery),
             ),
             const SizedBox(height: 8),
@@ -152,6 +163,7 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final s = widget.strings;
     final med = widget.medicine;
     final isLowConfidence = med.isLowConfidence;
     final pillPath = med.pillImagePath;
@@ -180,7 +192,7 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
             Row(
               children: [
                 Text(
-                  'Medicine #${widget.index + 1}',
+                  s.medicineNumber(widget.index),
                   style: theme.textTheme.labelLarge?.copyWith(
                     fontWeight: FontWeight.w700,
                     color: theme.colorScheme.onSurfaceVariant,
@@ -201,19 +213,19 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
                           color: AppTheme.lowConfidenceBorder,
                         ),
                       ),
-                      child: const Row(
+                      child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(
+                          const Icon(
                             Icons.warning_amber_rounded,
                             size: 15,
                             color: Color(0xFFB45309),
                           ),
-                          SizedBox(width: 4),
+                          const SizedBox(width: 4),
                           Flexible(
                             child: Text(
-                              'Low confidence — double-check',
-                              style: TextStyle(
+                              s.lowConfidenceDoubleCheck,
+                              style: const TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w700,
                                 color: Color(0xFF92400E),
@@ -229,7 +241,7 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
                   const Spacer(),
                 IconButton(
                   onPressed: widget.onRemove,
-                  tooltip: 'Remove medicine',
+                  tooltip: s.remove,
                   icon: const Icon(Icons.delete_outline, size: 20),
                   color: theme.colorScheme.error,
                   visualDensity: VisualDensity.compact,
@@ -242,9 +254,9 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
             TextField(
               controller: _nameController,
               textCapitalization: TextCapitalization.words,
-              decoration: const InputDecoration(
-                labelText: 'Medicine Name',
-                hintText: 'e.g., Napa Extra 500mg',
+              decoration: InputDecoration(
+                labelText: s.medicineNameLabel,
+                hintText: s.medicineNameHint,
               ),
               onChanged: widget.onNameChanged,
             ),
@@ -255,7 +267,7 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'Dosage Pattern',
+                  s.dosagePattern,
                   style: theme.textTheme.labelLarge?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
@@ -288,7 +300,8 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
               children: [
                 Expanded(
                   child: _DoseSlotToggle(
-                    slot: DoseSlot.morning,
+                    slotLabel: s.slotName(DoseSlot.morning),
+                    setTimeLabel: s.setTime,
                     selected: med.morning == 1,
                     timeLabel: ReminderDefaults.formatTimeOfDay(
                       _effectiveTimeFor(DoseSlot.morning).hour,
@@ -301,7 +314,8 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: _DoseSlotToggle(
-                    slot: DoseSlot.afternoon,
+                    slotLabel: s.slotName(DoseSlot.afternoon),
+                    setTimeLabel: s.setTime,
                     selected: med.afternoon == 1,
                     timeLabel: ReminderDefaults.formatTimeOfDay(
                       _effectiveTimeFor(DoseSlot.afternoon).hour,
@@ -314,7 +328,8 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: _DoseSlotToggle(
-                    slot: DoseSlot.night,
+                    slotLabel: s.slotName(DoseSlot.night),
+                    setTimeLabel: s.setTime,
                     selected: med.night == 1,
                     timeLabel: ReminderDefaults.formatTimeOfDay(
                       _effectiveTimeFor(DoseSlot.night).hour,
@@ -330,7 +345,7 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
 
             // 3. Meal Timing (Before Meal / After Meal / Anytime)
             Text(
-              'Meal Timing',
+              s.mealTiming,
               style: theme.textTheme.labelLarge?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -342,7 +357,7 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
               children: [
                 for (final relation in MealRelation.values)
                   ChoiceChip(
-                    label: Text(relation.label),
+                    label: Text(s.mealRelationLabel(relation)),
                     selected: med.mealRelation == relation,
                     onSelected: (_) => widget.onMealRelationChanged(relation),
                   ),
@@ -352,7 +367,7 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
 
             // 4. Duration (days) + Ongoing (চলবে) preset
             Text(
-              'Duration (days)',
+              s.durationDays,
               style: theme.textTheme.labelLarge?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -366,8 +381,8 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
                     controller: _durationController,
                     keyboardType: TextInputType.number,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: const InputDecoration(
-                      hintText: 'Ongoing',
+                    decoration: InputDecoration(
+                      hintText: s.ongoing,
                       suffixText: 'd',
                     ),
                     onChanged: (value) {
@@ -414,10 +429,10 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
               controller: _stockController,
               keyboardType: TextInputType.number,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              decoration: const InputDecoration(
-                labelText: 'Total Tablets/Units Bought',
-                hintText: 'Optional (leave empty or 0 for untracked)',
-                prefixIcon: Icon(Icons.inventory_2_outlined, size: 20),
+              decoration: InputDecoration(
+                labelText: s.totalTabletsBought,
+                hintText: s.totalTabletsHint,
+                prefixIcon: const Icon(Icons.inventory_2_outlined, size: 20),
               ),
               onChanged: (value) {
                 final parsed = int.tryParse(value.trim()) ?? 0;
@@ -463,13 +478,13 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Pill/Strip Photo Attached',
+                            s.pillPhotoAttached,
                             style: theme.textTheme.labelLarge?.copyWith(
                               fontWeight: FontWeight.w600,
                             ),
                           ),
                           Text(
-                            'Tap photo to preview',
+                            s.tapPhotoToPreview,
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
@@ -479,11 +494,11 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
                     ),
                     TextButton(
                       onPressed: _showPhotoSourceSheet,
-                      child: const Text('Change'),
+                      child: Text(s.change),
                     ),
                     IconButton(
                       onPressed: widget.onRemovePillImage,
-                      tooltip: 'Remove pill photo',
+                      tooltip: s.remove,
                       icon: const Icon(Icons.close, size: 18),
                       visualDensity: VisualDensity.compact,
                     ),
@@ -494,16 +509,16 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
               OutlinedButton.icon(
                 onPressed: _showPhotoSourceSheet,
                 icon: const Icon(Icons.add_a_photo_outlined, size: 18),
-                label: const Text('Attach Pill/Strip Photo'),
+                label: Text(s.attachPillPhoto),
               ),
             const SizedBox(height: 12),
 
             // 7. Optional Doctor Notes
             TextField(
               controller: _notesController,
-              decoration: const InputDecoration(
-                labelText: 'Notes (optional)',
-                hintText: 'e.g., 30 mins before breakfast, 2 tsp',
+              decoration: InputDecoration(
+                labelText: s.notesOptional,
+                hintText: s.notesHint,
               ),
               onChanged: widget.onNotesChanged,
             ),
@@ -516,14 +531,16 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
 
 class _DoseSlotToggle extends StatelessWidget {
   const _DoseSlotToggle({
-    required this.slot,
+    required this.slotLabel,
+    required this.setTimeLabel,
     required this.selected,
     required this.timeLabel,
     required this.onTap,
     required this.onEditTime,
   });
 
-  final DoseSlot slot;
+  final String slotLabel;
+  final String setTimeLabel;
   final bool selected;
   final String timeLabel;
   final VoidCallback onTap;
@@ -552,7 +569,7 @@ class _DoseSlotToggle extends StatelessWidget {
               child: Column(
                 children: [
                   Text(
-                    slot.label,
+                    slotLabel,
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
@@ -589,7 +606,7 @@ class _DoseSlotToggle extends StatelessWidget {
                   Icon(Icons.schedule, size: 12, color: colorScheme.primary),
                   const SizedBox(width: 3),
                   Text(
-                    'Set time',
+                    setTimeLabel,
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,

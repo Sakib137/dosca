@@ -3,10 +3,14 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/database/app_database.dart';
+import '../core/localization/app_strings.dart';
+import '../core/services/backup_service.dart';
 import '../core/services/gemini_prescription_service.dart';
 import '../core/services/image_capture_service.dart';
 import '../core/services/notification_service.dart';
 import '../core/services/pdf_summary_service.dart';
+import '../core/services/settings_service.dart';
+import '../data/models/dose_slot.dart';
 import '../data/models/profile.dart';
 import '../data/repositories/medicine_repository.dart';
 
@@ -34,11 +38,100 @@ final pdfSummaryServiceProvider = Provider<PdfSummaryService>((ref) {
   return PdfSummaryService();
 });
 
+final settingsServiceProvider = Provider<SettingsService>((ref) {
+  return SettingsService();
+});
+
+/// Preloaded settings injected from `main.dart` (defaults to `AppSettings()` in tests).
+final initialSettingsProvider = Provider<AppSettings>((ref) {
+  return const AppSettings();
+});
+
 final medicineRepositoryProvider = Provider<MedicineRepository>((ref) {
   return MedicineRepository(
     database: ref.watch(appDatabaseProvider),
     notificationScheduler: ref.watch(notificationSchedulerProvider),
   );
+});
+
+final backupServiceProvider = Provider<BackupService>((ref) {
+  return BackupService(
+    database: ref.watch(appDatabaseProvider),
+    notificationScheduler: ref.watch(notificationSchedulerProvider),
+  );
+});
+
+/// Manages offline alarm time defaults, before-meal offset, and UI language
+/// (`en` / `bn`), persisting to `shared_preferences` and automatically
+/// rescheduling all active local notifications whenever alarm settings change.
+class SettingsNotifier extends Notifier<AppSettings> {
+  @override
+  AppSettings build() => ref.watch(initialSettingsProvider);
+
+  Future<void> setLanguageCode(String languageCode) async {
+    final normalized = languageCode == 'bn' ? 'bn' : 'en';
+    if (state.languageCode == normalized) return;
+    final next = state.copyWith(languageCode: normalized);
+    state = next;
+    await ref.read(settingsServiceProvider).save(next);
+  }
+
+  Future<void> updateSlotTime({
+    required DoseSlot slot,
+    required int hour,
+    required int minute,
+  }) async {
+    final next = switch (slot) {
+      DoseSlot.morning => state.copyWith(
+        morningHour: hour,
+        morningMinute: minute,
+      ),
+      DoseSlot.afternoon => state.copyWith(
+        afternoonHour: hour,
+        afternoonMinute: minute,
+      ),
+      DoseSlot.night => state.copyWith(nightHour: hour, nightMinute: minute),
+    };
+    await _saveAndRescheduleAll(next);
+  }
+
+  Future<void> updateBeforeMealOffset(int offsetMinutes) async {
+    if (!AppSettings.supportedBeforeMealOffsets.contains(offsetMinutes)) {
+      return;
+    }
+    if (state.beforeMealOffsetMinutes == offsetMinutes) return;
+    final next = state.copyWith(beforeMealOffsetMinutes: offsetMinutes);
+    await _saveAndRescheduleAll(next);
+  }
+
+  Future<void> resetAlarmTimesToDefaults() async {
+    final next = AppSettings(
+      languageCode: state.languageCode,
+      beforeMealOffsetMinutes: 30,
+    );
+    await _saveAndRescheduleAll(next);
+  }
+
+  Future<void> _saveAndRescheduleAll(AppSettings next) async {
+    state = next;
+    await ref.read(settingsServiceProvider).save(next);
+    await ref
+        .read(medicineRepositoryProvider)
+        .rescheduleAllActiveReminders(next);
+    ref.invalidate(profilesProvider);
+  }
+}
+
+final settingsProvider = NotifierProvider<SettingsNotifier, AppSettings>(
+  SettingsNotifier.new,
+);
+
+/// Reactive UI string helper updated immediately whenever `settingsProvider.languageCode` toggles.
+final appStringsProvider = Provider<AppStrings>((ref) {
+  final languageCode = ref.watch(
+    settingsProvider.select((s) => s.languageCode),
+  );
+  return AppStrings(languageCode);
 });
 
 /// Holds the currently selected family profile ID (defaults to `1` = Self).

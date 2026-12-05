@@ -17,12 +17,14 @@ class ReviewConfirmState {
   const ReviewConfirmState({
     this.medicines = const [],
     this.croppedImagePath,
+    this.isManualEntry = false,
     this.isSaving = false,
     this.errorMessage,
   });
 
   final List<ExtractedMedicine> medicines;
   final String? croppedImagePath;
+  final bool isManualEntry;
   final bool isSaving;
   final String? errorMessage;
 
@@ -33,6 +35,7 @@ class ReviewConfirmState {
     List<ExtractedMedicine>? medicines,
     String? croppedImagePath,
     bool clearImagePath = false,
+    bool? isManualEntry,
     bool? isSaving,
     String? errorMessage,
     bool clearError = false,
@@ -42,6 +45,7 @@ class ReviewConfirmState {
       croppedImagePath: clearImagePath
           ? null
           : (croppedImagePath ?? this.croppedImagePath),
+      isManualEntry: isManualEntry ?? this.isManualEntry,
       isSaving: isSaving ?? this.isSaving,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
@@ -63,6 +67,27 @@ class ReviewConfirmViewModel extends Notifier<ReviewConfirmState> {
     state = ReviewConfirmState(
       medicines: List<ExtractedMedicine>.unmodifiable(drafts),
       croppedImagePath: croppedImagePath,
+      isManualEntry: false,
+    );
+  }
+
+  /// Opens the review/entry screen pre-populated with one blank medicine card
+  /// so the user can add medicines offline without using the camera or Gemini API.
+  void startManualEntry() {
+    _manualCounter++;
+    final blankDraft = ExtractedMedicine(
+      localId: 'manual_${DateTime.now().microsecondsSinceEpoch}_$_manualCounter',
+      name: '',
+      morning: 1,
+      afternoon: 0,
+      night: 1,
+      mealRelation: MealRelation.afterMeal,
+      durationDays: 7,
+      confidence: ExtractionConfidence.high,
+    );
+    state = ReviewConfirmState(
+      medicines: List<ExtractedMedicine>.unmodifiable([blankDraft]),
+      isManualEntry: true,
     );
   }
 
@@ -182,11 +207,13 @@ class ReviewConfirmViewModel extends Notifier<ReviewConfirmState> {
 
     try {
       final activeProfileId = ref.read(activeProfileIdProvider);
+      final currentSettings = ref.read(settingsProvider);
       final savedCount = await ref
           .read(medicineRepositoryProvider)
           .saveAndScheduleMedicines(
             state.medicines,
             profileId: activeProfileId,
+            settings: currentSettings,
           );
 
       ref.invalidate(todayRemindersProvider);

@@ -1,7 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dosca/core/constants/reminder_defaults.dart';
+import 'package:dosca/core/services/backup_service.dart';
 import 'package:dosca/core/services/pdf_summary_service.dart';
+import 'package:dosca/core/services/settings_service.dart';
 import 'package:dosca/data/models/dose_log.dart';
 import 'package:dosca/data/models/dose_slot.dart';
 import 'package:dosca/data/models/extracted_medicine.dart';
@@ -62,22 +65,41 @@ void main() {
       // 2 slots for Sergel + 3 slots for Napa = 5 scheduled daily notifications.
       expect(scheduler.scheduled.length, 5);
 
-      final morningSchedule = scheduler.scheduled
-          .firstWhere((entry) => entry.$2.slot == DoseSlot.morning)
+      final sergelMorning = scheduler.scheduled
+          .firstWhere(
+            (entry) =>
+                entry.$1.name == 'Sergel 20mg' &&
+                entry.$2.slot == DoseSlot.morning,
+          )
+          .$2;
+      final napaMorning = scheduler.scheduled
+          .firstWhere(
+            (entry) =>
+                entry.$1.name == 'Napa Extra 500mg' &&
+                entry.$2.slot == DoseSlot.morning,
+          )
           .$2;
       final afternoonSchedule = scheduler.scheduled
           .firstWhere((entry) => entry.$2.slot == DoseSlot.afternoon)
           .$2;
-      final nightSchedule = scheduler.scheduled
-          .firstWhere((entry) => entry.$2.slot == DoseSlot.night)
+      final napaNight = scheduler.scheduled
+          .firstWhere(
+            (entry) =>
+                entry.$1.name == 'Napa Extra 500mg' &&
+                entry.$2.slot == DoseSlot.night,
+          )
           .$2;
 
-      expect(morningSchedule.hour, ReminderDefaults.morningHour);
-      expect(morningSchedule.minute, ReminderDefaults.morningMinute);
+      // Before-meal Sergel fires 30 minutes earlier (8:30 AM -> 8:00 AM).
+      expect(sergelMorning.hour, 8);
+      expect(sergelMorning.minute, 0);
+      // After-meal Napa uses the standard default times.
+      expect(napaMorning.hour, ReminderDefaults.morningHour);
+      expect(napaMorning.minute, ReminderDefaults.morningMinute);
       expect(afternoonSchedule.hour, ReminderDefaults.afternoonHour);
       expect(afternoonSchedule.minute, ReminderDefaults.afternoonMinute);
-      expect(nightSchedule.hour, ReminderDefaults.nightHour);
-      expect(nightSchedule.minute, ReminderDefaults.nightMinute);
+      expect(napaNight.hour, ReminderDefaults.nightHour);
+      expect(napaNight.minute, ReminderDefaults.nightMinute);
 
       final snapshot = await repository.loadTodaySchedule(referenceDate: today);
       expect(snapshot.itemsFor(DoseSlot.morning).length, 2);
@@ -434,9 +456,11 @@ void main() {
       var snapshot = await repository.loadTodaySchedule(referenceDate: today);
       final morning = snapshot.itemsFor(DoseSlot.morning).single;
       final night = snapshot.itemsFor(DoseSlot.night).single;
-      expect(morning.scheduledHour, 7);
-      expect(morning.scheduledMinute, 15);
-      expect(morning.formattedTime, '7:15 AM');
+      // Sergel is before_meal, so profile Morning 7:15 AM fires 30 min earlier at 6:45 AM.
+      expect(morning.scheduledHour, 6);
+      expect(morning.scheduledMinute, 45);
+      expect(morning.formattedTime, '6:45 AM');
+      // Explicit per-medicine override for Night stays exactly at 10:45 PM.
       expect(night.scheduledHour, 22);
       expect(night.scheduledMinute, 45);
       expect(night.formattedTime, '10:45 PM');
@@ -462,6 +486,177 @@ void main() {
       );
       expect(scheduler.scheduled.last.$2.hour, 6);
       expect(scheduler.scheduled.last.$2.minute, 45);
+    },
+  );
+
+  test(
+    'reschedules all active reminders across profiles when Settings alarm times or before-meal offset change',
+    () async {
+      final today = DateTime(2026, 12, 5);
+      final abbu = await repository.createProfile(
+        name: 'Abbu',
+        relation: 'Father',
+      );
+
+      await repository.saveAndScheduleMedicines(
+        const [
+          ExtractedMedicine(
+            localId: 'before',
+            name: 'Sergel 20mg',
+            morning: 1,
+            afternoon: 0,
+            night: 0,
+            mealRelation: MealRelation.beforeMeal,
+            durationDays: 14,
+            confidence: ExtractionConfidence.high,
+          ),
+        ],
+        profileId: 1,
+        startDate: today,
+      );
+
+      await repository.saveAndScheduleMedicines(
+        const [
+          ExtractedMedicine(
+            localId: 'after',
+            name: 'Napa 500mg',
+            morning: 1,
+            afternoon: 0,
+            night: 0,
+            mealRelation: MealRelation.afterMeal,
+            durationDays: 7,
+            confidence: ExtractionConfidence.high,
+          ),
+        ],
+        profileId: abbu.id!,
+        startDate: today,
+      );
+
+      const updatedSettings = AppSettings(
+        morningHour: 8,
+        morningMinute: 0,
+        beforeMealOffsetMinutes: 45,
+      );
+      final rescheduledCount = await repository.rescheduleAllActiveReminders(
+        updatedSettings,
+      );
+
+      expect(rescheduledCount, 2);
+      expect(scheduler.cancelAllCalls, 1);
+
+      final selfSchedule = await repository.loadTodaySchedule(
+        profileId: 1,
+        referenceDate: today,
+      );
+      final abbuSchedule = await repository.loadTodaySchedule(
+        profileId: abbu.id!,
+        referenceDate: today,
+      );
+
+      // Before-meal fires 45 minutes earlier: 8:00 AM -> 7:15 AM.
+      expect(
+        selfSchedule.itemsFor(DoseSlot.morning).single.formattedTime,
+        '7:15 AM',
+      );
+      // After-meal stays at 8:00 AM.
+      expect(
+        abbuSchedule.itemsFor(DoseSlot.morning).single.formattedTime,
+        '8:00 AM',
+      );
+    },
+  );
+
+  test(
+    'exports valid local JSON backup, rejects corrupted JSON, and atomically restores all tables + notifications',
+    () async {
+      final today = DateTime(2026, 12, 5);
+      final tempDir = await Directory.systemTemp.createTemp('dosca_bkp_test_');
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final abbu = await repository.createProfile(
+        name: 'Abbu',
+        relation: 'Father',
+      );
+      await repository.saveAndScheduleMedicines(
+        const [
+          ExtractedMedicine(
+            localId: 'b1',
+            name: 'Bizoran 5/20',
+            morning: 1,
+            afternoon: 0,
+            night: 1,
+            mealRelation: MealRelation.afterMeal,
+            durationDays: 0,
+            confidence: ExtractionConfidence.high,
+            stockCount: 10,
+          ),
+        ],
+        profileId: abbu.id!,
+        startDate: today,
+      );
+
+      final beforeSnap = await repository.loadTodaySchedule(
+        profileId: abbu.id!,
+        referenceDate: today,
+      );
+      await repository.toggleDoseStatus(
+        medicineId: beforeSnap.itemsFor(DoseSlot.morning).single.medicineId,
+        referenceDate: today,
+        slot: DoseSlot.morning,
+        targetStatus: DoseStatus.taken,
+        currentStatus: DoseStatus.pending,
+      );
+
+      final backupService = BackupService(
+        database: storage,
+        notificationScheduler: scheduler,
+        temporaryDirectoryProvider: () async => tempDir,
+      );
+
+      final backupPath = await backupService.exportBackupToTempFile(
+        exportedAt: today,
+      );
+      expect(backupPath.endsWith('med_backup_20261205.json'), isTrue);
+
+      final rawJson = await File(backupPath).readAsString();
+      final decoded = jsonDecode(rawJson) as Map<String, dynamic>;
+      expect(decoded['schema_version'], 2);
+      expect(decoded['profiles'], hasLength(2));
+      expect(decoded['medicines'], hasLength(1));
+      expect(decoded['dose_logs'], hasLength(1));
+
+      // Corrupted or incomplete JSON is rejected cleanly.
+      expect(
+        () => backupService.parseAndValidateJson('not valid json'),
+        throwsA(isA<BackupFormatException>()),
+      );
+      expect(
+        () => backupService.parseAndValidateJson('{"profiles": []}'),
+        throwsA(isA<BackupFormatException>()),
+      );
+
+      // Mutate local state, then restore from backup and verify full restoration.
+      await repository.createProfile(name: 'TempOnly', relation: 'Other');
+      expect((await repository.getProfiles()).length, 3);
+
+      final payload = await backupService.readAndValidateFile(backupPath);
+      await backupService.restoreBackup(
+        payload: payload,
+        settings: const AppSettings(),
+      );
+
+      final restoredProfiles = await repository.getProfiles();
+      expect(restoredProfiles.length, 2);
+      expect(restoredProfiles.any((p) => p.name == 'Abbu'), isTrue);
+      expect(restoredProfiles.any((p) => p.name == 'TempOnly'), isFalse);
+
+      final restoredSnap = await repository.loadTodaySchedule(
+        profileId: abbu.id!,
+        referenceDate: today,
+      );
+      expect(restoredSnap.totalDoses, 2);
+      expect(restoredSnap.takenDoses, 1);
+      expect(scheduler.cancelAllCalls, greaterThanOrEqualTo(1));
     },
   );
 }

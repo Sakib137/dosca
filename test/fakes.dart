@@ -1,6 +1,7 @@
 import 'package:dosca/core/constants/reminder_defaults.dart';
 import 'package:dosca/core/database/app_database.dart';
 import 'package:dosca/core/services/notification_service.dart';
+import 'package:dosca/core/services/settings_service.dart';
 import 'package:dosca/data/models/dose_log.dart';
 import 'package:dosca/data/models/dose_slot.dart';
 import 'package:dosca/data/models/medicine.dart';
@@ -161,6 +162,146 @@ class InMemoryMedicineStorage implements MedicineStorage {
       ));
     }
     return updated;
+  }
+
+  @override
+  Future<List<({Medicine medicine, DoseSchedule schedule})>>
+  rescheduleAllActiveMedicines(AppSettings settings) async {
+    for (var i = 0; i < _profileRows.length; i++) {
+      _profileRows[i] = {
+        ..._profileRows[i],
+        'morning_hour': settings.morningHour,
+        'morning_minute': settings.morningMinute,
+        'afternoon_hour': settings.afternoonHour,
+        'afternoon_minute': settings.afternoonMinute,
+        'night_hour': settings.nightHour,
+        'night_minute': settings.nightMinute,
+      };
+    }
+
+    final activeMeds = await getActiveMedicines();
+    final results = <({Medicine medicine, DoseSchedule schedule})>[];
+
+    for (final med in activeMeds) {
+      final medId = med.id;
+      if (medId == null) continue;
+      for (final slot in med.activeSlots) {
+        final alarmTime = settings.effectiveAlarmTime(
+          slot: slot,
+          mealRelation: med.mealRelation,
+        );
+        final updated = await updateMedicineSlotTime(
+          medicineId: medId,
+          slot: slot,
+          hour: alarmTime.hour,
+          minute: alarmTime.minute,
+        );
+        if (updated != null) {
+          results.add(updated);
+        }
+      }
+    }
+
+    return results;
+  }
+
+  @override
+  Future<
+    ({
+      List<Map<String, Object?>> profiles,
+      List<Map<String, Object?>> medicines,
+      List<Map<String, Object?>> doseLogs,
+    })
+  >
+  exportBackupTables() async {
+    return (
+      profiles: _profileRows
+          .map((row) => Map<String, Object?>.from(row))
+          .toList(),
+      medicines: _medicineRows
+          .map((row) => Map<String, Object?>.from(row))
+          .toList(),
+      doseLogs: _logRows.map((row) => Map<String, Object?>.from(row)).toList(),
+    );
+  }
+
+  @override
+  Future<List<({Medicine medicine, DoseSchedule schedule})>>
+  restoreBackupTables({
+    required List<Map<String, Object?>> profiles,
+    required List<Map<String, Object?>> medicines,
+    required List<Map<String, Object?>> doseLogs,
+    required AppSettings settings,
+  }) async {
+    _logRows.clear();
+    _scheduleRows.clear();
+    _medicineRows.clear();
+    _profileRows.clear();
+
+    final insertedProfileIds = <int>{};
+    if (profiles.isEmpty) {
+      const def = Profile(id: 1, name: 'Self', relation: 'Self');
+      _profileRows.add(def.toMap());
+      insertedProfileIds.add(1);
+    } else {
+      for (final raw in profiles) {
+        final parsed = Profile.fromMap(raw);
+        final id = parsed.id ?? _nextProfileId++;
+        final saved = parsed.copyWith(id: id);
+        _profileRows.add(saved.toMap());
+        insertedProfileIds.add(id);
+        if (id >= _nextProfileId) _nextProfileId = id + 1;
+      }
+    }
+
+    final fallbackProfileId = insertedProfileIds.contains(1)
+        ? 1
+        : insertedProfileIds.first;
+    final insertedMedicineIds = <int>{};
+    final activeSchedules = <({Medicine medicine, DoseSchedule schedule})>[];
+
+    for (final raw in medicines) {
+      final parsed = Medicine.fromMap(raw);
+      final id = parsed.id ?? _nextMedicineId++;
+      final safeProfileId = insertedProfileIds.contains(parsed.profileId)
+          ? parsed.profileId
+          : fallbackProfileId;
+      final savedMed = parsed.copyWith(id: id, profileId: safeProfileId);
+      _medicineRows.add(savedMed.toMap());
+      insertedMedicineIds.add(id);
+      if (id >= _nextMedicineId) _nextMedicineId = id + 1;
+
+      if (savedMed.isActive) {
+        for (final slot in savedMed.activeSlots) {
+          final alarmTime = settings.effectiveAlarmTime(
+            slot: slot,
+            mealRelation: savedMed.mealRelation,
+          );
+          final schedule = DoseSchedule(
+            id: _nextScheduleId++,
+            medicineId: id,
+            slot: slot,
+            hour: alarmTime.hour,
+            minute: alarmTime.minute,
+            notificationId: ReminderDefaults.notificationIdFor(id, slot),
+          );
+          _scheduleRows.add(schedule.toMap());
+          activeSchedules.add((medicine: savedMed, schedule: schedule));
+        }
+      }
+    }
+
+    for (final raw in doseLogs) {
+      final medId = raw['medicine_id'];
+      if (medId is! int || !insertedMedicineIds.contains(medId)) continue;
+      final parsed = DoseLog.fromMap(raw);
+      if (parsed.status == DoseStatus.pending) continue;
+      final id = parsed.id ?? _nextLogId++;
+      _logRows.add({...parsed.toMap(), 'id': id});
+      if (id >= _nextLogId) _nextLogId = id + 1;
+    }
+
+    return activeSchedules;
   }
 
   @override
@@ -342,6 +483,7 @@ class FakeNotificationScheduler implements NotificationScheduler {
   final List<(Medicine, String?)> lowStockAlerts = [];
   final List<int> cancelledIds = [];
   int permissionRequests = 0;
+  int cancelAllCalls = 0;
 
   @override
   Future<void> initialize() async {}
@@ -376,5 +518,10 @@ class FakeNotificationScheduler implements NotificationScheduler {
   @override
   Future<void> cancelNotifications(Iterable<int> notificationIds) async {
     cancelledIds.addAll(notificationIds);
+  }
+
+  @override
+  Future<void> cancelAllNotifications() async {
+    cancelAllCalls++;
   }
 }

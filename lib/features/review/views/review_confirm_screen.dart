@@ -23,6 +23,8 @@ class ReviewConfirmScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(reviewConfirmViewModelProvider);
     final activeProfile = ref.watch(activeProfileProvider);
+    final settings = ref.watch(settingsProvider);
+    final s = ref.watch(appStringsProvider);
     final viewModel = ref.read(reviewConfirmViewModelProvider.notifier);
     final theme = Theme.of(context);
 
@@ -31,9 +33,9 @@ class ReviewConfirmScreen extends ConsumerWidget {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Review & Confirm'),
+            Text(state.isManualEntry ? s.addMedicineTitle : s.reviewAndConfirm),
             Text(
-              'Profile: ${activeProfile.name} (${activeProfile.relation})',
+              s.profileLabel(activeProfile.name, activeProfile.relation),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.primary,
                 fontWeight: FontWeight.w600,
@@ -47,7 +49,7 @@ class ReviewConfirmScreen extends ConsumerWidget {
               onPressed: () =>
                   _showImagePreview(context, state.croppedImagePath!),
               icon: const Icon(Icons.image_outlined, size: 18),
-              label: const Text('View Rx'),
+              label: Text(s.viewRx),
             ),
         ],
       ),
@@ -63,19 +65,19 @@ class ReviewConfirmScreen extends ConsumerWidget {
                 bottom: BorderSide(color: Color(0xFFFDE68A)),
               ),
             ),
-            child: const Row(
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
+                const Icon(
                   Icons.health_and_safety_outlined,
                   size: 20,
                   color: Color(0xFFB45309),
                 ),
-                SizedBox(width: 10),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    safetyDisclaimer,
-                    style: TextStyle(
+                    s.safetyDisclaimer,
+                    style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
                       color: Color(0xFF92400E),
@@ -120,7 +122,9 @@ class ReviewConfirmScreen extends ConsumerWidget {
                 Row(
                   children: [
                     Text(
-                      '${state.medicines.length} medicine${state.medicines.length == 1 ? '' : 's'} detected',
+                      state.isManualEntry
+                          ? s.medicinesToAdd(state.medicines.length)
+                          : s.medicinesDetected(state.medicines.length),
                       style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -137,7 +141,7 @@ class ReviewConfirmScreen extends ConsumerWidget {
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Text(
-                          '${state.lowConfidenceCount} need review',
+                          s.needReviewCount(state.lowConfidenceCount),
                           style: const TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
@@ -179,6 +183,8 @@ class ReviewConfirmScreen extends ConsumerWidget {
                       index: i,
                       medicine: state.medicines[i],
                       activeProfile: activeProfile,
+                      settings: settings,
+                      strings: s,
                       onNameChanged: (val) => viewModel.updateName(
                         state.medicines[i].localId,
                         val,
@@ -232,7 +238,7 @@ class ReviewConfirmScreen extends ConsumerWidget {
                 OutlinedButton.icon(
                   onPressed: state.isSaving ? null : viewModel.addBlankMedicine,
                   icon: const Icon(Icons.add),
-                  label: const Text('Add Missing Medicine'),
+                  label: Text(s.addMissingMedicine),
                 ),
               ],
             ),
@@ -251,7 +257,7 @@ class ReviewConfirmScreen extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'Daily reminders: Morning ${activeProfile.formattedTimeForSlot(DoseSlot.morning)} • Afternoon ${activeProfile.formattedTimeForSlot(DoseSlot.afternoon)} • Night ${activeProfile.formattedTimeForSlot(DoseSlot.night)}',
+                    '${s.slotName(DoseSlot.morning)} ${activeProfile.formattedTimeForSlot(DoseSlot.morning)} • ${s.slotName(DoseSlot.afternoon)} ${activeProfile.formattedTimeForSlot(DoseSlot.afternoon)} • ${s.slotName(DoseSlot.night)} ${activeProfile.formattedTimeForSlot(DoseSlot.night)}',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -273,7 +279,7 @@ class ReviewConfirmScreen extends ConsumerWidget {
                           )
                         : const Icon(Icons.notifications_active_outlined),
                     label: Text(
-                      state.isSaving ? 'Saving...' : 'Save & Schedule',
+                      state.isSaving ? s.saving : s.saveAndSchedule,
                     ),
                   ),
                 ],
@@ -293,11 +299,10 @@ class ReviewConfirmScreen extends ConsumerWidget {
 
     if (savedCount == null || !context.mounted) return;
 
+    final s = ref.read(appStringsProvider);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          'Saved $savedCount medicine${savedCount == 1 ? '' : 's'} for ${activeProfile.name} and scheduled daily reminders.',
-        ),
+        content: Text(s.savedForProfile(savedCount, activeProfile.name)),
       ),
     );
 

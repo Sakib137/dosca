@@ -6,6 +6,7 @@ import '../../data/models/dose_slot.dart';
 import '../../data/models/medicine.dart';
 import '../../data/models/profile.dart';
 import '../constants/reminder_defaults.dart';
+import '../services/settings_service.dart';
 
 /// Storage contract for profiles, medicines, daily notification schedules, and dose logs.
 abstract interface class MedicineStorage {
@@ -32,6 +33,33 @@ abstract interface class MedicineStorage {
   updateProfileActiveSlotTimes({
     required int profileId,
     required Map<DoseSlot, ({int hour, int minute})> timesBySlot,
+  });
+
+  /// Updates all profiles' default slot times and recomputes every active
+  /// medicine's `dose_schedules` across all profiles using [settings]
+  /// (applying `beforeMealOffsetMinutes` for `before_meal` medicines).
+  Future<List<({Medicine medicine, DoseSchedule schedule})>>
+  rescheduleAllActiveMedicines(AppSettings settings);
+
+  /// Exports raw table rows for `profiles`, `medicines`, and `dose_logs`
+  /// for local JSON backup.
+  Future<
+    ({
+      List<Map<String, Object?>> profiles,
+      List<Map<String, Object?>> medicines,
+      List<Map<String, Object?>> doseLogs,
+    })
+  >
+  exportBackupTables();
+
+  /// Atomically replaces `profiles`, `medicines`, `dose_logs`, and regenerates
+  /// `dose_schedules` for active restored medicines inside a single transaction.
+  Future<List<({Medicine medicine, DoseSchedule schedule})>>
+  restoreBackupTables({
+    required List<Map<String, Object?>> profiles,
+    required List<Map<String, Object?>> medicines,
+    required List<Map<String, Object?>> doseLogs,
+    required AppSettings settings,
   });
 
   Future<List<Medicine>> getActiveMedicines({int? profileId});
@@ -500,6 +528,222 @@ class AppDatabase implements MedicineStorage {
         }
       }
       return results;
+    });
+  }
+
+  @override
+  Future<List<({Medicine medicine, DoseSchedule schedule})>>
+  rescheduleAllActiveMedicines(AppSettings settings) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await txn.update(profilesTable, {
+        'morning_hour': settings.morningHour,
+        'morning_minute': settings.morningMinute,
+        'afternoon_hour': settings.afternoonHour,
+        'afternoon_minute': settings.afternoonMinute,
+        'night_hour': settings.nightHour,
+        'night_minute': settings.nightMinute,
+      });
+
+      final activeMedRows = await txn.query(
+        medicinesTable,
+        where: 'is_active = 1',
+      );
+      if (activeMedRows.isEmpty) return const [];
+
+      final results = <({Medicine medicine, DoseSchedule schedule})>[];
+      for (final row in activeMedRows) {
+        final medicine = Medicine.fromMap(row);
+        final medicineId = medicine.id;
+        if (medicineId == null) continue;
+
+        for (final slot in medicine.activeSlots) {
+          final alarmTime = settings.effectiveAlarmTime(
+            slot: slot,
+            mealRelation: medicine.mealRelation,
+          );
+          final notificationId = ReminderDefaults.notificationIdFor(
+            medicineId,
+            slot,
+          );
+
+          final updated = await txn.update(
+            schedulesTable,
+            {'hour': alarmTime.hour, 'minute': alarmTime.minute},
+            where: 'medicine_id = ? AND slot = ?',
+            whereArgs: [medicineId, slot.dbValue],
+          );
+
+          if (updated == 0) {
+            final schedule = DoseSchedule(
+              medicineId: medicineId,
+              slot: slot,
+              hour: alarmTime.hour,
+              minute: alarmTime.minute,
+              notificationId: notificationId,
+            );
+            final id = await txn.insert(
+              schedulesTable,
+              schedule.toMap(),
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+            results.add((
+              medicine: medicine,
+              schedule: DoseSchedule(
+                id: id,
+                medicineId: medicineId,
+                slot: slot,
+                hour: alarmTime.hour,
+                minute: alarmTime.minute,
+                notificationId: notificationId,
+              ),
+            ));
+          } else {
+            final scheduleRows = await txn.query(
+              schedulesTable,
+              where: 'medicine_id = ? AND slot = ?',
+              whereArgs: [medicineId, slot.dbValue],
+              limit: 1,
+            );
+            if (scheduleRows.isNotEmpty) {
+              results.add((
+                medicine: medicine,
+                schedule: DoseSchedule.fromMap(scheduleRows.first),
+              ));
+            }
+          }
+        }
+      }
+
+      return results;
+    });
+  }
+
+  @override
+  Future<
+    ({
+      List<Map<String, Object?>> profiles,
+      List<Map<String, Object?>> medicines,
+      List<Map<String, Object?>> doseLogs,
+    })
+  >
+  exportBackupTables() async {
+    final db = await database;
+    final profiles = await db.query(profilesTable, orderBy: 'id ASC');
+    final medicines = await db.query(medicinesTable, orderBy: 'id ASC');
+    final doseLogs = await db.query(doseLogsTable, orderBy: 'id ASC');
+    return (
+      profiles: profiles.map((row) => Map<String, Object?>.from(row)).toList(),
+      medicines: medicines
+          .map((row) => Map<String, Object?>.from(row))
+          .toList(),
+      doseLogs: doseLogs.map((row) => Map<String, Object?>.from(row)).toList(),
+    );
+  }
+
+  @override
+  Future<List<({Medicine medicine, DoseSchedule schedule})>>
+  restoreBackupTables({
+    required List<Map<String, Object?>> profiles,
+    required List<Map<String, Object?>> medicines,
+    required List<Map<String, Object?>> doseLogs,
+    required AppSettings settings,
+  }) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      // Clear tables in foreign-key-safe order.
+      await txn.delete(doseLogsTable);
+      await txn.delete(schedulesTable);
+      await txn.delete(medicinesTable);
+      await txn.delete(profilesTable);
+
+      final insertedProfileIds = <int>{};
+      if (profiles.isEmpty) {
+        const defaultProfile = Profile(id: 1, name: 'Self', relation: 'Self');
+        await txn.insert(profilesTable, defaultProfile.toMap());
+        insertedProfileIds.add(1);
+      } else {
+        for (final rawProfile in profiles) {
+          final parsed = Profile.fromMap(rawProfile);
+          final id = await txn.insert(
+            profilesTable,
+            parsed.toMap(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          insertedProfileIds.add(id);
+        }
+      }
+
+      final fallbackProfileId = insertedProfileIds.contains(1)
+          ? 1
+          : insertedProfileIds.first;
+
+      final insertedMedicineIds = <int>{};
+      final activeSchedules = <({Medicine medicine, DoseSchedule schedule})>[];
+
+      for (final rawMed in medicines) {
+        final parsed = Medicine.fromMap(rawMed);
+        final safeProfileId = insertedProfileIds.contains(parsed.profileId)
+            ? parsed.profileId
+            : fallbackProfileId;
+        final normalizedMed = parsed.copyWith(profileId: safeProfileId);
+
+        final medId = await txn.insert(
+          medicinesTable,
+          normalizedMed.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        insertedMedicineIds.add(medId);
+
+        final savedMed = normalizedMed.copyWith(id: medId);
+        if (savedMed.isActive) {
+          for (final slot in savedMed.activeSlots) {
+            final alarmTime = settings.effectiveAlarmTime(
+              slot: slot,
+              mealRelation: savedMed.mealRelation,
+            );
+            final schedule = DoseSchedule(
+              medicineId: medId,
+              slot: slot,
+              hour: alarmTime.hour,
+              minute: alarmTime.minute,
+              notificationId: ReminderDefaults.notificationIdFor(medId, slot),
+            );
+            final scheduleId = await txn.insert(
+              schedulesTable,
+              schedule.toMap(),
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+            activeSchedules.add((
+              medicine: savedMed,
+              schedule: DoseSchedule(
+                id: scheduleId,
+                medicineId: medId,
+                slot: slot,
+                hour: alarmTime.hour,
+                minute: alarmTime.minute,
+                notificationId: schedule.notificationId,
+              ),
+            ));
+          }
+        }
+      }
+
+      for (final rawLog in doseLogs) {
+        final medId = rawLog['medicine_id'];
+        if (medId is! int || !insertedMedicineIds.contains(medId)) {
+          continue;
+        }
+        final parsedLog = DoseLog.fromMap(rawLog);
+        if (parsedLog.status == DoseStatus.pending) continue;
+        await txn.insert(
+          doseLogsTable,
+          parsedLog.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+
+      return activeSchedules;
     });
   }
 

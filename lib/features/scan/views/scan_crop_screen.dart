@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../app/providers.dart';
 import '../../review/view_models/review_confirm_view_model.dart';
 import '../../review/views/review_confirm_screen.dart';
 import '../view_models/scan_crop_view_model.dart';
@@ -20,11 +21,12 @@ class ScanCropScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(scanCropViewModelProvider);
+    final s = ref.watch(appStringsProvider);
     final theme = Theme.of(context);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Scan Prescription'),
+        title: Text(s.scanPrescription),
       ),
       body: SafeArea(
         child: ListView(
@@ -52,7 +54,7 @@ class ScanCropScreen extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Privacy First',
+                          s.privacyFirst,
                           style: theme.textTheme.labelLarge?.copyWith(
                             color: const Color(0xFF115E59),
                             fontWeight: FontWeight.w700,
@@ -60,7 +62,7 @@ class ScanCropScreen extends ConsumerWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          cropHelperText,
+                          s.cropHelperText,
                           style: theme.textTheme.bodyMedium?.copyWith(
                             color: const Color(0xFF134E4A),
                           ),
@@ -86,7 +88,7 @@ class ScanCropScreen extends ConsumerWidget {
                             ImageSource.camera,
                           ),
                     icon: const Icon(Icons.camera_alt_outlined),
-                    label: const Text('Camera'),
+                    label: Text(s.camera),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -100,7 +102,7 @@ class ScanCropScreen extends ConsumerWidget {
                             ImageSource.gallery,
                           ),
                     icon: const Icon(Icons.photo_library_outlined),
-                    label: const Text('Gallery'),
+                    label: Text(s.gallery),
                   ),
                 ),
               ],
@@ -114,7 +116,7 @@ class ScanCropScreen extends ConsumerWidget {
                 borderColor: const Color(0xFFFCD34D),
                 textColor: const Color(0xFF92400E),
                 message: state.infoMessage!,
-                actionLabel: state.sourcePath != null ? 'Crop Photo' : null,
+                actionLabel: state.sourcePath != null ? s.cropPhoto : null,
                 onAction: state.sourcePath != null && !state.isBusy
                     ? () => _recrop(context, ref)
                     : null,
@@ -153,7 +155,7 @@ class ScanCropScreen extends ConsumerWidget {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'Cropped Medicine List',
+                              s.croppedMedicineList,
                               style: theme.textTheme.titleSmall?.copyWith(
                                 fontWeight: FontWeight.w700,
                               ),
@@ -164,7 +166,7 @@ class ScanCropScreen extends ConsumerWidget {
                                 ? null
                                 : () => _recrop(context, ref),
                             icon: const Icon(Icons.crop, size: 18),
-                            label: const Text('Re-crop'),
+                            label: Text(s.recrop),
                           ),
                         ],
                       ),
@@ -193,14 +195,14 @@ class ScanCropScreen extends ConsumerWidget {
                         const CircularProgressIndicator(),
                         const SizedBox(height: 14),
                         Text(
-                          'Reading prescription...',
+                          s.readingPrescription,
                           style: theme.textTheme.titleSmall?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Extracting English, Bangla, and handwritten doses.',
+                          s.extractingSubtitle,
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -216,7 +218,7 @@ class ScanCropScreen extends ConsumerWidget {
                       ? null
                       : () => _extractAndReview(context, ref),
                   icon: const Icon(Icons.document_scanner_outlined),
-                  label: const Text('Extract Medicines'),
+                  label: Text(s.extractMedicines),
                 ),
             ] else
               Card(
@@ -234,7 +236,7 @@ class ScanCropScreen extends ConsumerWidget {
                       ),
                       const SizedBox(height: 14),
                       Text(
-                        'Capture or pick a prescription',
+                        s.captureOrPickTitle,
                         style: theme.textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
@@ -242,7 +244,7 @@ class ScanCropScreen extends ConsumerWidget {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'After choosing a photo, the crop tool will open automatically. Keep only the medicine list inside the frame.',
+                        s.captureOrPickSubtitle,
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),

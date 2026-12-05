@@ -2,6 +2,7 @@ import '../../core/constants/reminder_defaults.dart';
 import '../../core/database/app_database.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/services/pdf_summary_service.dart';
+import '../../core/services/settings_service.dart';
 import '../models/dose_log.dart';
 import '../models/dose_slot.dart';
 import '../models/extracted_medicine.dart';
@@ -165,11 +166,13 @@ class MedicineRepository {
 
   /// Persists reviewed [drafts] to SQLite under [profileId] and schedules daily
   /// local notifications using each medicine's custom slot time (or the active
-  /// profile's customized default time for Morning, Afternoon, and Night).
+  /// profile's customized default time adjusted by `beforeMealOffsetMinutes`
+  /// when `mealRelation == beforeMeal`).
   Future<int> saveAndScheduleMedicines(
     List<ExtractedMedicine> drafts, {
     int profileId = Profile.defaultProfileId,
     DateTime? startDate,
+    AppSettings settings = const AppSettings(),
   }) async {
     final start = startDate ?? DateTime.now();
     final validDrafts = drafts
@@ -204,7 +207,13 @@ class MedicineRepository {
       for (final draft in validDrafts)
         {
           for (final slot in DoseSlot.values)
-            slot: draft.customSlotTimes[slot] ?? activeProfile.timeForSlot(slot),
+            slot:
+                draft.customSlotTimes[slot] ??
+                settings.effectiveAlarmTime(
+                  slot: slot,
+                  mealRelation: draft.mealRelation,
+                  baseOverride: activeProfile.timeForSlot(slot),
+                ),
         },
     ];
 
@@ -224,6 +233,30 @@ class MedicineRepository {
     }
 
     return savedEntries.length;
+  }
+
+  /// Applies updated global alarm times and `beforeMealOffsetMinutes` from
+  /// [settings] across all profiles and cancels/reschedules every active
+  /// local notification.
+  Future<int> rescheduleAllActiveReminders(AppSettings settings) async {
+    final updatedSchedules = await _database.rescheduleAllActiveMedicines(
+      settings,
+    );
+
+    await _notificationScheduler.cancelAllNotifications();
+    if (updatedSchedules.isEmpty) {
+      return 0;
+    }
+
+    await _notificationScheduler.requestPermissions();
+    for (final entry in updatedSchedules) {
+      await _notificationScheduler.scheduleDailyDose(
+        medicine: entry.medicine,
+        schedule: entry.schedule,
+      );
+    }
+
+    return updatedSchedules.length;
   }
 
   /// Updates a profile's default Morning / Afternoon / Night reminder times.

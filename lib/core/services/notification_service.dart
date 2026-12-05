@@ -22,6 +22,7 @@ abstract interface class NotificationScheduler {
   });
   Future<void> cancelNotification(int notificationId);
   Future<void> cancelNotifications(Iterable<int> notificationIds);
+  Future<void> cancelAllNotifications();
 }
 
 /// Standard local-only notification scheduler using `flutter_local_notifications`
@@ -265,6 +266,16 @@ class LocalNotificationService implements NotificationScheduler {
   Future<void> cancelNotifications(Iterable<int> notificationIds) async {
     for (final id in notificationIds) {
       await cancelNotification(id);
+    }
+  }
+
+  @override
+  Future<void> cancelAllNotifications() async {
+    if (!_initialized) return;
+    try {
+      await _plugin.cancelAll();
+    } on MissingPluginException {
+      // Safe no-op in tests.
     }
   }
 

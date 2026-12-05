@@ -9,12 +9,16 @@ import 'package:share_plus/share_plus.dart';
 import '../../../app/providers.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../core/constants/reminder_defaults.dart';
+import '../../../core/localization/app_strings.dart';
 import '../../../data/models/dose_slot.dart';
 import '../../../data/models/medicine.dart';
 import '../../../data/models/profile.dart';
 import '../../../data/models/today_dose_item.dart';
 import '../../../data/repositories/medicine_repository.dart';
+import '../../review/view_models/review_confirm_view_model.dart';
+import '../../review/views/review_confirm_screen.dart';
 import '../../scan/views/scan_crop_screen.dart';
+import '../../settings/views/settings_screen.dart';
 import '../view_models/today_reminders_view_model.dart';
 import '../widgets/slot_section_card.dart';
 
@@ -32,12 +36,23 @@ class TodayRemindersScreen extends ConsumerStatefulWidget {
 class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
   bool _isExportingPdf = false;
 
+  /// `null` shows all slots with medicines; selecting a specific [DoseSlot]
+  /// focuses the list on just Morning, Afternoon, or Night.
+  DoseSlot? _selectedSlotFilter;
+
+  DoseSlot _currentTimeOfDaySlot(DateTime now) {
+    if (now.hour < 12) return DoseSlot.morning;
+    if (now.hour < 17) return DoseSlot.afternoon;
+    return DoseSlot.night;
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheduleAsync = ref.watch(todayRemindersProvider);
     final profilesAsync = ref.watch(profilesProvider);
     final activeProfileId = ref.watch(activeProfileIdProvider);
     final activeProfile = ref.watch(activeProfileProvider);
+    final s = ref.watch(appStringsProvider);
     final snapshotData = scheduleAsync.asData?.value;
     final hasLowStock = snapshotData?.hasLowStock ?? false;
     final lowStockCount = snapshotData?.lowStockMedicines.length ?? 0;
@@ -48,7 +63,7 @@ class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text("Today's Reminders"),
+            Text(s.todaysReminders),
             Text(
               ReminderDefaults.formatDisplayDate(today),
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -74,31 +89,16 @@ class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
                 ),
                 icon: const Icon(Icons.shopping_bag_outlined, size: 17),
                 label: Text(
-                  'Refill ($lowStockCount)',
+                  s.refillCountButton(lowStockCount),
                   style: const TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
-            )
-          else
-            IconButton(
-              tooltip: 'Refill List',
-              onPressed: () {
-                if (snapshotData != null) {
-                  _shareRefillList(snapshotData);
-                }
-              },
-              icon: const Icon(Icons.shopping_bag_outlined),
             ),
           IconButton(
-            tooltip: 'Reminder Times',
-            onPressed: () => _showReminderTimesDialog(activeProfile),
-            icon: const Icon(Icons.schedule_outlined),
-          ),
-          IconButton(
-            tooltip: 'Export PDF',
+            tooltip: s.exportPdf,
             onPressed: _isExportingPdf ? null : _exportSummaryPdf,
             icon: _isExportingPdf
                 ? const SizedBox(
@@ -107,6 +107,11 @@ class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.picture_as_pdf_outlined),
+          ),
+          IconButton(
+            tooltip: s.settings,
+            onPressed: _openSettingsScreen,
+            icon: const Icon(Icons.settings_outlined),
           ),
         ],
       ),
@@ -122,6 +127,7 @@ class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
                   ),
                 ],
             activeProfileId: activeProfileId,
+            addLabel: s.addButton,
             onSelectProfile: (id) {
               ref.read(activeProfileIdProvider.notifier).selectProfile(id);
             },
@@ -143,7 +149,7 @@ class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        'Could not load reminders',
+                        s.couldNotLoadReminders,
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       const SizedBox(height: 6),
@@ -156,7 +162,7 @@ class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
                       FilledButton(
                         onPressed: () =>
                             ref.read(todayRemindersProvider.notifier).refresh(),
-                        child: const Text('Retry'),
+                        child: Text(s.retry),
                       ),
                     ],
                   ),
@@ -165,6 +171,12 @@ class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
               data: (snapshot) => _RemindersBody(
                 activeProfile: activeProfile,
                 snapshot: snapshot,
+                strings: s,
+                selectedSlot: _selectedSlotFilter,
+                currentTimeSlot: _currentTimeOfDaySlot(today),
+                onSelectSlot: (slot) {
+                  setState(() => _selectedSlotFilter = slot);
+                },
                 onRefresh: () =>
                     ref.read(todayRemindersProvider.notifier).refresh(),
                 onStopMedicine: (item) => _confirmStopMedicine(item),
@@ -179,18 +191,100 @@ class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: _openScanScreen,
+        onPressed: _showAddMedicineOptionsSheet,
         icon: const Icon(Icons.add),
-        label: const Text('Scan Rx'),
-        tooltip: 'Scan a new prescription',
+        label: Text(s.addMedicineFab),
+        tooltip: s.addMedicineTooltip,
       ),
     );
+  }
+
+  void _openSettingsScreen() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const SettingsScreen(),
+      ),
+    );
+  }
+
+  Future<void> _showAddMedicineOptionsSheet() async {
+    final s = ref.read(appStringsProvider);
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                leading: CircleAvatar(
+                  backgroundColor: Theme.of(
+                    sheetContext,
+                  ).colorScheme.primaryContainer,
+                  child: Icon(
+                    Icons.document_scanner_outlined,
+                    color: Theme.of(sheetContext).colorScheme.primary,
+                  ),
+                ),
+                title: Text(
+                  s.scanPrescription,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(s.scanPrescriptionSubtitle),
+                onTap: () => Navigator.of(sheetContext).pop('scan'),
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                leading: CircleAvatar(
+                  backgroundColor: const Color(0xFFE0F2FE),
+                  child: const Icon(
+                    Icons.edit_note_outlined,
+                    color: Color(0xFF0369A1),
+                  ),
+                ),
+                title: Text(
+                  s.addManually,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(s.addManuallySubtitle),
+                onTap: () => Navigator.of(sheetContext).pop('manual'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (!mounted || choice == null) return;
+
+    if (choice == 'scan') {
+      _openScanScreen();
+    } else if (choice == 'manual') {
+      _openManualEntryScreen();
+    }
   }
 
   void _openScanScreen() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => const ScanCropScreen(),
+      ),
+    );
+  }
+
+  void _openManualEntryScreen() {
+    ref.read(reviewConfirmViewModelProvider.notifier).startManualEntry();
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const ReviewConfirmScreen(),
       ),
     );
   }
@@ -289,9 +383,10 @@ class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
   }
 
   Future<void> _showAddProfileDialog() async {
+    final s = ref.read(appStringsProvider);
     final result = await showDialog<({String name, String relation})>(
       context: context,
-      builder: (_) => const _AddProfileDialog(),
+      builder: (_) => _AddProfileDialog(strings: s),
     );
 
     if (result == null) return;
@@ -302,7 +397,11 @@ class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
           .addProfile(name: result.name, relation: result.relation);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Switched to ${created.name}.')),
+          SnackBar(
+            content: Text(
+              ref.read(appStringsProvider).switchedToProfile(created.name),
+            ),
+          ),
         );
       }
     } catch (error) {
@@ -317,14 +416,13 @@ class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
   Future<void> _shareRefillList(TodayScheduleSnapshot snapshot) async {
     final lowStock = snapshot.lowStockMedicines;
     final profile = ref.read(activeProfileProvider);
+    final s = ref.read(appStringsProvider);
 
     if (lowStock.isEmpty) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-              'No low-stock medicines for ${profile.name} right now.',
-            ),
+            content: Text(s.noLowStockMessage(profile.name)),
           ),
         );
       }
@@ -450,22 +548,21 @@ class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
   }
 
   Future<void> _confirmStopMedicine(TodayDoseItem item) async {
+    final s = ref.read(appStringsProvider);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Stop reminder?'),
-        content: Text(
-          'Stop daily reminders for "${item.medicine.name}"? All scheduled notifications for this medicine will be cancelled.',
-        ),
+        title: Text(s.stopReminderTitle),
+        content: Text(s.stopReminderBody(item.medicine.name)),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
+            child: Text(s.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
             style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
-            child: const Text('Stop'),
+            child: Text(s.stop),
           ),
         ],
       ),
@@ -478,7 +575,7 @@ class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Stopped reminders for ${item.medicine.name}.'),
+            content: Text(s.stoppedRemindersFor(item.medicine.name)),
           ),
         );
       }
@@ -490,12 +587,14 @@ class _ProfileChipBar extends StatelessWidget {
   const _ProfileChipBar({
     required this.profiles,
     required this.activeProfileId,
+    required this.addLabel,
     required this.onSelectProfile,
     required this.onAddProfile,
   });
 
   final List<Profile> profiles;
   final int activeProfileId;
+  final String addLabel;
   final ValueChanged<int> onSelectProfile;
   final VoidCallback onAddProfile;
 
@@ -517,7 +616,7 @@ class _ProfileChipBar extends StatelessWidget {
           if (index == profiles.length) {
             return ActionChip(
               avatar: Icon(Icons.add, size: 17, color: colorScheme.primary),
-              label: const Text('Add'),
+              label: Text(addLabel),
               visualDensity: VisualDensity.compact,
               onPressed: onAddProfile,
             );
@@ -550,6 +649,10 @@ class _RemindersBody extends ConsumerWidget {
   const _RemindersBody({
     required this.activeProfile,
     required this.snapshot,
+    required this.strings,
+    required this.selectedSlot,
+    required this.currentTimeSlot,
+    required this.onSelectSlot,
     required this.onRefresh,
     required this.onStopMedicine,
     required this.onPreviewPillImage,
@@ -561,6 +664,10 @@ class _RemindersBody extends ConsumerWidget {
 
   final Profile activeProfile;
   final TodayScheduleSnapshot snapshot;
+  final AppStrings strings;
+  final DoseSlot? selectedSlot;
+  final DoseSlot currentTimeSlot;
+  final ValueChanged<DoseSlot?> onSelectSlot;
   final Future<void> Function() onRefresh;
   final Future<void> Function(TodayDoseItem item) onStopMedicine;
   final ValueChanged<String> onPreviewPillImage;
@@ -571,6 +678,7 @@ class _RemindersBody extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final s = strings;
     if (snapshot.isEmpty) {
       return RefreshIndicator(
         onRefresh: onRefresh,
@@ -602,7 +710,7 @@ class _RemindersBody extends ConsumerWidget {
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'No medicine reminders yet',
+                    s.noMedicinesYet,
                     style: Theme.of(context).textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
@@ -610,7 +718,7 @@ class _RemindersBody extends ConsumerWidget {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Tap "+ Scan Rx" below to scan a printed or handwritten prescription for ${activeProfile.name}. Saved reminders work completely offline.',
+                    s.emptyRemindersHint(activeProfile.name),
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
@@ -629,15 +737,25 @@ class _RemindersBody extends ConsumerWidget {
         : snapshot.takenDoses / snapshot.totalDoses;
     final lowStockCount = snapshot.lowStockMedicines.length;
 
+    // In "All" mode, show only slots that actually have medicines so blank
+    // cards never clutter the screen; when a specific slot tab is chosen,
+    // show just that single slot cleanly.
+    final visibleSlots = selectedSlot != null
+        ? [selectedSlot!]
+        : [
+            for (final slot in DoseSlot.values)
+              if (snapshot.itemsFor(slot).isNotEmpty) slot,
+          ];
+
     return RefreshIndicator(
       onRefresh: onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 96),
         children: [
           if (snapshot.hasLowStock) ...[
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
                 color: AppTheme.lowConfidenceSurface,
                 borderRadius: BorderRadius.circular(14),
@@ -648,14 +766,14 @@ class _RemindersBody extends ConsumerWidget {
                   const Icon(
                     Icons.warning_amber_rounded,
                     color: Color(0xFFB45309),
-                    size: 22,
+                    size: 20,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      '$lowStockCount medicine${lowStockCount == 1 ? '' : 's'} running low for ${activeProfile.name}',
+                      s.lowStockBanner(lowStockCount, activeProfile.name),
                       style: const TextStyle(
-                        fontSize: 13.5,
+                        fontSize: 13,
                         fontWeight: FontWeight.w700,
                         color: Color(0xFF92400E),
                       ),
@@ -667,16 +785,18 @@ class _RemindersBody extends ConsumerWidget {
                       foregroundColor: const Color(0xFF92400E),
                       visualDensity: VisualDensity.compact,
                     ),
-                    child: const Text('Refill List'),
+                    child: Text(s.refillList),
                   ),
                 ],
               ),
             ),
             const SizedBox(height: 12),
           ],
+
+          // Compact Daily Progress + Time-of-Day Filter Bar
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -684,13 +804,13 @@ class _RemindersBody extends ConsumerWidget {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        'Daily Progress',
+                        s.dailyProgress,
                         style: Theme.of(context).textTheme.titleSmall?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
                       ),
                       Text(
-                        '${snapshot.takenDoses} of ${snapshot.totalDoses} taken',
+                        s.takenOfTotal(snapshot.takenDoses, snapshot.totalDoses),
                         style: Theme.of(context).textTheme.labelLarge?.copyWith(
                           color: Theme.of(context).colorScheme.primary,
                           fontWeight: FontWeight.w700,
@@ -698,23 +818,34 @@ class _RemindersBody extends ConsumerWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(8),
                     child: LinearProgressIndicator(
                       value: progress,
-                      minHeight: 8,
+                      minHeight: 7,
                     ),
+                  ),
+                  const SizedBox(height: 12),
+                  _SlotFilterBar(
+                    strings: s,
+                    snapshot: snapshot,
+                    selectedSlot: selectedSlot,
+                    currentTimeSlot: currentTimeSlot,
+                    onSelectSlot: onSelectSlot,
                   ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 14),
-          for (final slot in DoseSlot.values) ...[
+          const SizedBox(height: 16),
+
+          for (final slot in visibleSlots) ...[
             SlotSectionCard(
               slot: slot,
               items: snapshot.itemsFor(slot),
+              strings: s,
+              isCurrentTimeSlot: slot == currentTimeSlot,
               slotTimeLabel: activeProfile.formattedTimeForSlot(slot),
               onEditSlotTime: onEditSlotTime,
               onEditDoseTime: onEditDoseTime,
@@ -727,7 +858,7 @@ class _RemindersBody extends ConsumerWidget {
               onPreviewPillImage: onPreviewPillImage,
               onEditMedicine: onEditMedicine,
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 18),
           ],
         ],
       ),
@@ -735,8 +866,151 @@ class _RemindersBody extends ConsumerWidget {
   }
 }
 
+class _SlotFilterBar extends StatelessWidget {
+  const _SlotFilterBar({
+    required this.strings,
+    required this.snapshot,
+    required this.selectedSlot,
+    required this.currentTimeSlot,
+    required this.onSelectSlot,
+  });
+
+  final AppStrings strings;
+  final TodayScheduleSnapshot snapshot;
+  final DoseSlot? selectedSlot;
+  final DoseSlot currentTimeSlot;
+  final ValueChanged<DoseSlot?> onSelectSlot;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: _SlotFilterPill(
+            label: strings.allSlots,
+            countLabel: '${snapshot.totalDoses}',
+            icon: Icons.view_agenda_outlined,
+            accentColor: Theme.of(context).colorScheme.primary,
+            selected: selectedSlot == null,
+            onTap: () => onSelectSlot(null),
+          ),
+        ),
+        const SizedBox(width: 6),
+        for (var i = 0; i < DoseSlot.values.length; i++) ...[
+          if (i > 0) const SizedBox(width: 6),
+          Expanded(
+            child: _buildSlotPill(DoseSlot.values[i]),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildSlotPill(DoseSlot slot) {
+    final items = snapshot.itemsFor(slot);
+    final (IconData icon, Color accent) = switch (slot) {
+      DoseSlot.morning => (Icons.wb_sunny_rounded, const Color(0xFFB45309)),
+      DoseSlot.afternoon => (Icons.light_mode_rounded, const Color(0xFF0369A1)),
+      DoseSlot.night => (Icons.nights_stay_rounded, const Color(0xFF4338CA)),
+    };
+
+    return _SlotFilterPill(
+      label: strings.slotName(slot),
+      countLabel: '${items.length}',
+      icon: icon,
+      accentColor: accent,
+      selected: selectedSlot == slot,
+      showDot: slot == currentTimeSlot && selectedSlot != slot,
+      onTap: () => onSelectSlot(slot),
+    );
+  }
+}
+
+class _SlotFilterPill extends StatelessWidget {
+  const _SlotFilterPill({
+    required this.label,
+    required this.countLabel,
+    required this.icon,
+    required this.accentColor,
+    required this.selected,
+    this.showDot = false,
+    required this.onTap,
+  });
+
+  final String label;
+  final String countLabel;
+  final IconData icon;
+  final Color accentColor;
+  final bool selected;
+  final bool showDot;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? accentColor : const Color(0xFFF8FAFC),
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: selected
+                  ? accentColor
+                  : showDot
+                  ? accentColor.withValues(alpha: 0.5)
+                  : AppTheme.cardBorder,
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    icon,
+                    size: 14,
+                    color: selected ? Colors.white : accentColor,
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    countLabel,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: selected ? Colors.white : accentColor,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? Colors.white : const Color(0xFF334155),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _AddProfileDialog extends StatefulWidget {
-  const _AddProfileDialog();
+  const _AddProfileDialog({required this.strings});
+
+  final AppStrings strings;
 
   @override
   State<_AddProfileDialog> createState() => _AddProfileDialogState();
@@ -765,8 +1039,9 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final s = widget.strings;
     return AlertDialog(
-      title: const Text('Add Family Profile'),
+      title: Text(s.addFamilyProfile),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -777,8 +1052,8 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
               autofocus: true,
               textCapitalization: TextCapitalization.words,
               decoration: InputDecoration(
-                labelText: 'Name',
-                hintText: 'e.g., Abbu, Ammu, Rina',
+                labelText: s.nameLabel,
+                hintText: s.nameHint,
                 errorText: _validationError,
               ),
               onChanged: (_) {
@@ -791,9 +1066,9 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
             TextField(
               controller: _relationController,
               textCapitalization: TextCapitalization.words,
-              decoration: const InputDecoration(
-                labelText: 'Relation',
-                hintText: 'e.g., Father, Mother, Child',
+              decoration: InputDecoration(
+                labelText: s.relationLabel,
+                hintText: s.relationHint,
               ),
             ),
             const SizedBox(height: 10),
@@ -817,14 +1092,14 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(s.cancel),
         ),
         FilledButton(
           onPressed: () {
             final name = _nameController.text.trim();
             final relation = _relationController.text.trim();
             if (name.isEmpty) {
-              setState(() => _validationError = 'Please enter a name.');
+              setState(() => _validationError = s.pleaseEnterName);
               return;
             }
             Navigator.of(context).pop((
@@ -832,7 +1107,7 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
               relation: relation.isEmpty ? 'Family' : relation,
             ));
           },
-          child: const Text('Add'),
+          child: Text(s.addButton),
         ),
       ],
     );
