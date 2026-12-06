@@ -82,11 +82,15 @@ class TodayRemindersViewModel extends AsyncNotifier<TodayScheduleSnapshot> {
   }) async {
     final repository = ref.read(medicineRepositoryProvider);
     final profileId = ref.read(activeProfileIdProvider);
+    final activeProfile = ref.read(activeProfileProvider);
+    final settings = ref.read(settingsProvider);
     await repository.updateMedicineSlotTime(
       medicineId: item.medicineId,
       slot: item.slot,
       hour: hour,
       minute: minute,
+      settings: settings,
+      profileName: activeProfile.name,
     );
     state = await AsyncValue.guard(
       () => repository.loadTodaySchedule(

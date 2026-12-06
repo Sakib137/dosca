@@ -10,6 +10,7 @@ import '../../../app/providers.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../core/services/backup_service.dart';
 import '../../../core/services/settings_service.dart';
+import '../../../core/services/voice_reminder_service.dart';
 import '../../../data/models/dose_slot.dart';
 import '../../../data/models/profile.dart';
 import '../../reminders/view_models/today_reminders_view_model.dart';
@@ -101,7 +102,79 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 14),
 
-          // 2. Custom Alarm Times & Before-Meal Offset
+          // 2. Reminder Mode (Message Only / Voice Only / Both) + Test Voice
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.record_voice_over_outlined,
+                        color: theme.colorScheme.primary,
+                        size: 22,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          s.reminderModeSection,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    s.reminderModeSubtitle,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  _ReminderModeOptionTile(
+                    icon: Icons.notifications_outlined,
+                    title: s.messageOnly,
+                    subtitle: s.messageOnlyDesc,
+                    selected: settings.reminderMode == ReminderMode.messageOnly,
+                    enabled: !_isUpdatingAlarms,
+                    onTap: () =>
+                        _updateReminderMode(ReminderMode.messageOnly),
+                  ),
+                  const SizedBox(height: 8),
+                  _ReminderModeOptionTile(
+                    icon: Icons.volume_up_outlined,
+                    title: s.voiceOnly,
+                    subtitle: s.voiceOnlyDesc,
+                    selected: settings.reminderMode == ReminderMode.voiceOnly,
+                    enabled: !_isUpdatingAlarms,
+                    onTap: () => _updateReminderMode(ReminderMode.voiceOnly),
+                  ),
+                  const SizedBox(height: 8),
+                  _ReminderModeOptionTile(
+                    icon: Icons.notifications_active_outlined,
+                    title: s.bothMode,
+                    subtitle: s.bothModeDesc,
+                    selected: settings.reminderMode == ReminderMode.both,
+                    enabled: !_isUpdatingAlarms,
+                    onTap: () => _updateReminderMode(ReminderMode.both),
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: _testVoiceSample,
+                    icon: const Icon(Icons.play_arrow_rounded),
+                    label: Text(s.testVoice),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // 3. Custom Alarm Times & Before-Meal Offset
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -288,6 +361,57 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _updateReminderMode(ReminderMode mode) async {
+    setState(() => _isUpdatingAlarms = true);
+    try {
+      await ref.read(settingsProvider.notifier).updateReminderMode(mode);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(ref.read(appStringsProvider).reminderModeUpdated),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to update reminder mode: $error')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isUpdatingAlarms = false);
+      }
+    }
+  }
+
+  Future<void> _testVoiceSample() async {
+    final settings = ref.read(settingsProvider);
+    final sampleText = VoiceReminderService.buildSampleTestText(
+      settings.languageCode,
+    );
+    final fallbackText = VoiceReminderService.buildSampleTestText('en');
+    final speaker = ref.read(voiceSpeakerProvider);
+    final result = await speaker.speak(
+      sampleText,
+      languageCode: settings.languageCode,
+      fallbackText: fallbackText,
+    );
+    if (!mounted) return;
+    if (result.usedEnglishFallback) {
+      final s = ref.read(appStringsProvider);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(s.banglaVoiceFallbackNotice),
+          action: SnackBarAction(
+            label: s.installBanglaVoiceAction,
+            onPressed: speaker.openSystemTtsSettings,
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _pickSlotTime(DoseSlot slot, AppSettings settings) async {
@@ -600,6 +724,90 @@ class _AlarmTimeTile extends StatelessWidget {
                     ),
                   ],
                 ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ReminderModeOptionTile extends StatelessWidget {
+  const _ReminderModeOptionTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.selected,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    return Material(
+      color: selected
+          ? theme.colorScheme.primaryContainer.withValues(alpha: 0.45)
+          : const Color(0xFFF8FAFC),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected ? primary : AppTheme.cardBorder,
+              width: selected ? 1.6 : 1.0,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                size: 20,
+                color: selected ? primary : theme.colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: selected
+                            ? primary
+                            : theme.colorScheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                selected
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+                size: 20,
+                color: selected ? primary : theme.colorScheme.onSurfaceVariant,
               ),
             ],
           ),

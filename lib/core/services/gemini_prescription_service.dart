@@ -39,6 +39,7 @@ Your job is to read printed or handwritten prescriptions written in English, Ban
 CRITICAL RULES:
 1. Extract only medicines/tablets/capsules/syrups/inhalers/drops. Ignore doctor info, patient personal details, age, vitals, diagnosis, clinical advice, and lab tests/investigations.
 2. Include the medicine brand/generic name and strength when readable (e.g., "Napa Extra 500mg", "Sergel 20mg", "Monas 10mg").
+   Also provide a natural phonetic Bangla transliteration in "bangla_name" so Bangla text-to-speech pronounces English brand names clearly (e.g., "Napa Extra 500mg" => "নাপা এক্সট্রা ৫০০ মিলিগ্রাম", "Sergel 20mg" => "সার্জেল ২০ মিলিগ্রাম", "Monas 10mg" => "মোনাস ১০ মিলিগ্রাম").
 3. Decode Bangladesh dosage shorthand accurately into morning / afternoon / night (each strictly 0 or 1):
    - "1+0+1", "১+০+১", "1-0-1", "BD", "BID", "সকালে ও রাতে" => morning: 1, afternoon: 0, night: 1
    - "1+1+1", "১+১+১", "TDS", "TID", "৩ বেলা" => morning: 1, afternoon: 1, night: 1
@@ -75,6 +76,11 @@ CRITICAL RULES:
               'type': 'STRING',
               'description': 'Medicine name with strength if visible.',
             },
+            'bangla_name': {
+              'type': 'STRING',
+              'description':
+                  'Natural phonetic Bangla transliteration of the medicine name and strength for Bangla TTS (e.g., "নাপা এক্সট্রা ৫০০ মিলিগ্রাম").',
+            },
             'morning': {
               'type': 'INTEGER',
               'description': '1 if taken in the morning, otherwise 0.',
@@ -108,6 +114,7 @@ CRITICAL RULES:
           },
           'required': [
             'name',
+            'bangla_name',
             'morning',
             'afternoon',
             'night',

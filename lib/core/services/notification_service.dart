@@ -1,20 +1,36 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../data/models/dose_slot.dart';
 import '../../data/models/medicine.dart';
 import '../constants/reminder_defaults.dart';
+import 'settings_service.dart';
+import 'voice_reminder_service.dart';
 
 /// Abstraction over local notifications so repositories & ViewModels stay
 /// unit-testable without invoking native platform channels.
 abstract interface class NotificationScheduler {
+  /// Emits notification payloads (`"<medicineId>:<slot>"`) when the user taps
+  /// a reminder notification while the app is running or backgrounded.
+  Stream<String> get onNotificationTap;
+
+  /// Returns and clears the notification payload if the app was cold-started
+  /// by tapping a reminder notification.
+  String? consumeInitialLaunchPayload();
+
   Future<void> initialize();
   Future<bool> requestPermissions();
   Future<void> scheduleDailyDose({
     required Medicine medicine,
     required DoseSchedule schedule,
+    ReminderMode reminderMode = ReminderMode.both,
+    String languageCode = 'en',
+    String? profileName,
   });
   Future<void> showLowStockAlert({
     required Medicine medicine,
@@ -26,7 +42,7 @@ abstract interface class NotificationScheduler {
 }
 
 /// Standard local-only notification scheduler using `flutter_local_notifications`
-/// and `timezone`. Intentionally contains no TTS/voice or cloud push logic.
+/// and `timezone`. Supports Message Only, Voice Only (Tap-to-Speak), and Both modes.
 class LocalNotificationService implements NotificationScheduler {
   LocalNotificationService({FlutterLocalNotificationsPlugin? plugin})
     : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
@@ -42,7 +58,34 @@ class LocalNotificationService implements NotificationScheduler {
       'Immediate local alerts when a tracked medicine is running low.';
 
   final FlutterLocalNotificationsPlugin _plugin;
+  final StreamController<String> _tapController =
+      StreamController<String>.broadcast();
   bool _initialized = false;
+  String? _initialLaunchPayload;
+
+  @override
+  Stream<String> get onNotificationTap => _tapController.stream;
+
+  @override
+  String? consumeInitialLaunchPayload() {
+    final payload = _initialLaunchPayload;
+    _initialLaunchPayload = null;
+    return payload;
+  }
+
+  /// Parses a daily dose notification payload formatted as `"<medicineId>:<slot>"`.
+  static ({int medicineId, DoseSlot slot})? parseDosePayload(String? payload) {
+    if (payload == null || payload.isEmpty) return null;
+    final parts = payload.split(':');
+    if (parts.length != 2) return null;
+    final medicineId = int.tryParse(parts[0]);
+    if (medicineId == null) return null;
+    final slotRaw = parts[1].trim().toLowerCase();
+    if (slotRaw != 'morning' && slotRaw != 'afternoon' && slotRaw != 'night') {
+      return null;
+    }
+    return (medicineId: medicineId, slot: DoseSlot.fromDbValue(slotRaw));
+  }
 
   @override
   Future<void> initialize() async {
@@ -65,7 +108,23 @@ class LocalNotificationService implements NotificationScheduler {
     );
 
     try {
-      await _plugin.initialize(settings: settings);
+      await _plugin.initialize(
+        settings: settings,
+        onDidReceiveNotificationResponse: (response) {
+          final payload = response.payload;
+          if (payload != null && payload.isNotEmpty) {
+            _tapController.add(payload);
+          }
+        },
+      );
+
+      final launchDetails = await _plugin.getNotificationAppLaunchDetails();
+      if (launchDetails?.didNotificationLaunchApp ?? false) {
+        final payload = launchDetails?.notificationResponse?.payload;
+        if (payload != null && payload.isNotEmpty) {
+          _initialLaunchPayload = payload;
+        }
+      }
       _initialized = true;
     } on MissingPluginException {
       // Safe no-op in headless/test environments without native channels.
@@ -126,21 +185,72 @@ class LocalNotificationService implements NotificationScheduler {
   Future<void> scheduleDailyDose({
     required Medicine medicine,
     required DoseSchedule schedule,
+    ReminderMode reminderMode = ReminderMode.both,
+    String languageCode = 'en',
+    String? profileName,
   }) async {
     if (!_initialized) {
       await initialize();
     }
+
+    final isBangla = languageCode == 'bn';
+    final displayName = medicine.spokenNameFor(languageCode);
+    final mealNote = isBangla
+        ? medicine.mealRelation.banglaLabel
+        : medicine.mealRelation.label;
+    final extraNote = medicine.notes.isNotEmpty ? ' • ${medicine.notes}' : '';
+
+    // 1. Schedule or cancel automatic hands-free native Android voice alarm.
+    if (reminderMode.isVoiceEnabled) {
+      final spokenText = VoiceReminderService.buildSpokenDoseText(
+        medicine: medicine,
+        slot: schedule.slot,
+        languageCode: languageCode,
+        profileName: profileName,
+      );
+      final englishFallback = VoiceReminderService.buildSpokenDoseText(
+        medicine: medicine,
+        slot: schedule.slot,
+        languageCode: 'en',
+        profileName: profileName,
+      );
+      final voiceTitle = isBangla
+          ? '${schedule.slot.banglaLabel} ওষুধের রিমাইন্ডার (${schedule.formattedTime})'
+          : '${schedule.slot.label} Medicine (${schedule.formattedTime})';
+      await _scheduleNativeVoiceAlarm(
+        id: schedule.notificationId,
+        hour: schedule.hour,
+        minute: schedule.minute,
+        text: spokenText,
+        fallbackText: englishFallback,
+        languageCode: languageCode,
+        title: voiceTitle,
+      );
+    } else {
+      await _cancelNativeVoiceAlarm(schedule.notificationId);
+    }
+
     if (!_initialized) return;
+
+    // 2. In Voice Only mode, skip text notification so only the automatic voice speaks.
+    if (reminderMode == ReminderMode.voiceOnly) {
+      try {
+        await _plugin.cancel(id: schedule.notificationId);
+      } on MissingPluginException {
+        // Safe no-op in tests.
+      }
+      return;
+    }
 
     final scheduledDate = nextInstanceOfTime(
       hour: schedule.hour,
       minute: schedule.minute,
     );
 
-    final mealNote = medicine.mealRelation.label;
-    final extraNote = medicine.notes.isNotEmpty ? ' • ${medicine.notes}' : '';
-    final title = '${schedule.slot.label} Medicine (${schedule.formattedTime})';
-    final body = '${medicine.name} — $mealNote$extraNote';
+    final title = isBangla
+        ? '${schedule.slot.banglaLabel} ওষুধ (${schedule.formattedTime})'
+        : '${schedule.slot.label} Medicine (${schedule.formattedTime})';
+    final body = '$displayName — $mealNote$extraNote';
 
     const notificationDetails = NotificationDetails(
       android: AndroidNotificationDetails(
@@ -254,6 +364,7 @@ class LocalNotificationService implements NotificationScheduler {
 
   @override
   Future<void> cancelNotification(int notificationId) async {
+    await _cancelNativeVoiceAlarm(notificationId);
     if (!_initialized) return;
     try {
       await _plugin.cancel(id: notificationId);
@@ -271,11 +382,69 @@ class LocalNotificationService implements NotificationScheduler {
 
   @override
   Future<void> cancelAllNotifications() async {
+    await _cancelAllNativeVoiceAlarms();
     if (!_initialized) return;
     try {
       await _plugin.cancelAll();
     } on MissingPluginException {
       // Safe no-op in tests.
+    }
+  }
+
+  Future<void> _scheduleNativeVoiceAlarm({
+    required int id,
+    required int hour,
+    required int minute,
+    required String text,
+    required String fallbackText,
+    required String languageCode,
+    required String title,
+  }) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await VoiceReminderService.voiceChannel.invokeMethod<bool>(
+        'scheduleVoiceAlarm',
+        {
+          'id': id,
+          'hour': hour,
+          'minute': minute,
+          'text': text,
+          'fallbackText': fallbackText,
+          'languageCode': languageCode,
+          'title': title,
+        },
+      );
+    } on MissingPluginException {
+      // Safe no-op in tests.
+    } on PlatformException {
+      // Safe no-op.
+    }
+  }
+
+  Future<void> _cancelNativeVoiceAlarm(int id) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await VoiceReminderService.voiceChannel.invokeMethod<bool>(
+        'cancelVoiceAlarm',
+        {'id': id},
+      );
+    } on MissingPluginException {
+      // Safe no-op in tests.
+    } on PlatformException {
+      // Safe no-op.
+    }
+  }
+
+  Future<void> _cancelAllNativeVoiceAlarms() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await VoiceReminderService.voiceChannel.invokeMethod<bool>(
+        'cancelAllVoiceAlarms',
+      );
+    } on MissingPluginException {
+      // Safe no-op in tests.
+    } on PlatformException {
+      // Safe no-op.
     }
   }
 

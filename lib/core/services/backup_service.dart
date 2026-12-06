@@ -182,6 +182,8 @@ class BackupService {
         await _notificationScheduler.scheduleDailyDose(
           medicine: entry.medicine,
           schedule: entry.schedule,
+          reminderMode: settings.reminderMode,
+          languageCode: settings.languageCode,
         );
       }
     }

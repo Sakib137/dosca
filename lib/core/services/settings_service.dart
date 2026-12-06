@@ -4,6 +4,29 @@ import '../../data/models/dose_slot.dart';
 import '../../data/models/meal_relation.dart';
 import '../constants/reminder_defaults.dart';
 
+/// User-selectable delivery mode for reminders.
+enum ReminderMode {
+  messageOnly('message_only'),
+  voiceOnly('voice_only'),
+  both('both');
+
+  const ReminderMode(this.storageValue);
+
+  final String storageValue;
+
+  bool get isVoiceEnabled => this != ReminderMode.messageOnly;
+  bool get showsDetailedMessage => this != ReminderMode.voiceOnly;
+
+  static ReminderMode fromStorageValue(String? value) {
+    return switch (value?.trim().toLowerCase()) {
+      'message_only' => ReminderMode.messageOnly,
+      'voice_only' => ReminderMode.voiceOnly,
+      'both' => ReminderMode.both,
+      _ => ReminderMode.both,
+    };
+  }
+}
+
 /// Immutable offline app settings persisted via `shared_preferences`.
 class AppSettings {
   const AppSettings({
@@ -15,6 +38,7 @@ class AppSettings {
     this.nightMinute = ReminderDefaults.nightMinute,
     this.beforeMealOffsetMinutes = 30,
     this.languageCode = 'en',
+    this.reminderMode = ReminderMode.both,
   });
 
   static const List<int> supportedBeforeMealOffsets = [15, 30, 45];
@@ -31,6 +55,9 @@ class AppSettings {
 
   /// `'en'` for English, `'bn'` for Bangla (`বাংলা`).
   final String languageCode;
+
+  /// Controls whether reminders use Message Only, Voice Only, or Both.
+  final ReminderMode reminderMode;
 
   bool get isBangla => languageCode == 'bn';
 
@@ -77,6 +104,7 @@ class AppSettings {
     int? nightMinute,
     int? beforeMealOffsetMinutes,
     String? languageCode,
+    ReminderMode? reminderMode,
   }) {
     return AppSettings(
       morningHour: morningHour ?? this.morningHour,
@@ -88,6 +116,7 @@ class AppSettings {
       beforeMealOffsetMinutes:
           beforeMealOffsetMinutes ?? this.beforeMealOffsetMinutes,
       languageCode: languageCode ?? this.languageCode,
+      reminderMode: reminderMode ?? this.reminderMode,
     );
   }
 }
@@ -105,6 +134,7 @@ class SettingsService {
   static const String _keyNightMinute = 'dosca_night_minute';
   static const String _keyBeforeMealOffset = 'dosca_before_meal_offset_minutes';
   static const String _keyLanguageCode = 'dosca_language_code';
+  static const String _keyReminderMode = 'dosca_reminder_mode';
 
   final Future<SharedPreferences> Function() _prefsProvider;
 
@@ -118,6 +148,9 @@ class SettingsService {
           : 30;
       final rawLang = prefs.getString(_keyLanguageCode) ?? 'en';
       final normalizedLang = rawLang == 'bn' ? 'bn' : 'en';
+      final reminderMode = ReminderMode.fromStorageValue(
+        prefs.getString(_keyReminderMode),
+      );
 
       return AppSettings(
         morningHour: _clampHour(
@@ -146,6 +179,7 @@ class SettingsService {
         ),
         beforeMealOffsetMinutes: normalizedOffset,
         languageCode: normalizedLang,
+        reminderMode: reminderMode,
       );
     } catch (_) {
       return const AppSettings();
@@ -166,6 +200,7 @@ class SettingsService {
         settings.beforeMealOffsetMinutes,
       );
       await prefs.setString(_keyLanguageCode, settings.languageCode);
+      await prefs.setString(_keyReminderMode, settings.reminderMode.storageValue);
     } catch (_) {
       // Safe no-op in headless/test environments without platform channels.
     }

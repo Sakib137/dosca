@@ -26,6 +26,7 @@ class ExtractedMedicine {
   const ExtractedMedicine({
     required this.localId,
     required this.name,
+    this.banglaName = '',
     required this.morning,
     required this.afternoon,
     required this.night,
@@ -41,6 +42,10 @@ class ExtractedMedicine {
 
   final String localId;
   final String name;
+
+  /// Phonetic Bangla spelling (e.g. "নাপা এক্সট্রা ৫০০ মিলিগ্রাম") for natural
+  /// Bangla TTS voice reminders.
+  final String banglaName;
   final int morning;
   final int afternoon;
   final int night;
@@ -67,6 +72,7 @@ class ExtractedMedicine {
     required String localId,
   }) {
     final parsedName = (json['name'] as String? ?? '').trim();
+    final parsedBanglaName = (json['bangla_name'] as String? ?? '').trim();
     final parsedMorning = _parseBinaryDose(json['morning']);
     final parsedAfternoon = _parseBinaryDose(json['afternoon']);
     final parsedNight = _parseBinaryDose(json['night']);
@@ -86,6 +92,7 @@ class ExtractedMedicine {
     return ExtractedMedicine(
       localId: localId,
       name: parsedName,
+      banglaName: parsedBanglaName,
       morning: parsedMorning,
       afternoon: parsedAfternoon,
       night: parsedNight,
@@ -99,6 +106,7 @@ class ExtractedMedicine {
   Map<String, dynamic> toJson() {
     return {
       'name': name,
+      'bangla_name': banglaName,
       'morning': morning,
       'afternoon': afternoon,
       'night': night,
@@ -115,6 +123,7 @@ class ExtractedMedicine {
   ExtractedMedicine copyWith({
     String? localId,
     String? name,
+    String? banglaName,
     int? morning,
     int? afternoon,
     int? night,
@@ -131,6 +140,7 @@ class ExtractedMedicine {
     return ExtractedMedicine(
       localId: localId ?? this.localId,
       name: name ?? this.name,
+      banglaName: banglaName ?? this.banglaName,
       morning: morning ?? this.morning,
       afternoon: afternoon ?? this.afternoon,
       night: night ?? this.night,

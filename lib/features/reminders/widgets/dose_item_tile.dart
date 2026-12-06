@@ -21,6 +21,7 @@ class DoseItemTile extends StatelessWidget {
     this.onPreviewPillImage,
     this.onEditMedicine,
     this.onEditTime,
+    this.onSpeakDose,
   });
 
   final TodayDoseItem item;
@@ -31,6 +32,7 @@ class DoseItemTile extends StatelessWidget {
   final ValueChanged<String>? onPreviewPillImage;
   final VoidCallback? onEditMedicine;
   final VoidCallback? onEditTime;
+  final VoidCallback? onSpeakDose;
 
   @override
   Widget build(BuildContext context) {
@@ -163,6 +165,14 @@ class DoseItemTile extends StatelessWidget {
                                     accentColor: slotAccent,
                                     onTap: onEditTime,
                                   ),
+                                  if (onSpeakDose != null) ...[
+                                    const SizedBox(width: 4),
+                                    _SpeakButton(
+                                      tooltip: s.speakReminderTooltip,
+                                      accentColor: slotAccent,
+                                      onPressed: onSpeakDose!,
+                                    ),
+                                  ],
                                 ],
                               ),
                               const SizedBox(height: 4),
@@ -300,6 +310,41 @@ class DoseItemTile extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SpeakButton extends StatelessWidget {
+  const _SpeakButton({
+    required this.tooltip,
+    required this.accentColor,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final Color accentColor;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: accentColor.withValues(alpha: 0.12),
+        shape: const CircleBorder(),
+        child: InkWell(
+          onTap: onPressed,
+          customBorder: const CircleBorder(),
+          child: Padding(
+            padding: const EdgeInsets.all(6),
+            child: Icon(
+              Icons.volume_up_rounded,
+              size: 17,
+              color: accentColor,
+            ),
+          ),
         ),
       ),
     );

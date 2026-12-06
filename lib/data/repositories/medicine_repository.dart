@@ -228,6 +228,9 @@ class MedicineRepository {
         await _notificationScheduler.scheduleDailyDose(
           medicine: entry.medicine,
           schedule: schedule,
+          reminderMode: settings.reminderMode,
+          languageCode: settings.languageCode,
+          profileName: activeProfile.name,
         );
       }
     }
@@ -235,9 +238,9 @@ class MedicineRepository {
     return savedEntries.length;
   }
 
-  /// Applies updated global alarm times and `beforeMealOffsetMinutes` from
-  /// [settings] across all profiles and cancels/reschedules every active
-  /// local notification.
+  /// Applies updated global alarm times, `beforeMealOffsetMinutes`, and
+  /// `reminderMode` from [settings] across all profiles and cancels/reschedules
+  /// every active local notification and automatic voice alarm.
   Future<int> rescheduleAllActiveReminders(AppSettings settings) async {
     final updatedSchedules = await _database.rescheduleAllActiveMedicines(
       settings,
@@ -248,11 +251,20 @@ class MedicineRepository {
       return 0;
     }
 
+    final profiles = await _database.getProfiles();
+    final profileNameById = <int, String>{
+      for (final p in profiles)
+        if (p.id != null) p.id!: p.name,
+    };
+
     await _notificationScheduler.requestPermissions();
     for (final entry in updatedSchedules) {
       await _notificationScheduler.scheduleDailyDose(
         medicine: entry.medicine,
         schedule: entry.schedule,
+        reminderMode: settings.reminderMode,
+        languageCode: settings.languageCode,
+        profileName: profileNameById[entry.medicine.profileId],
       );
     }
 
@@ -261,7 +273,7 @@ class MedicineRepository {
 
   /// Updates a profile's default Morning / Afternoon / Night reminder times.
   /// When [applyToExisting] is `true`, also updates all active schedules for
-  /// this profile and immediately reschedules their local notifications.
+  /// this profile and immediately reschedules their local notifications & voice alarms.
   Future<Profile> updateProfileReminderTimes({
     required Profile profile,
     required int morningHour,
@@ -271,6 +283,7 @@ class MedicineRepository {
     required int nightHour,
     required int nightMinute,
     bool applyToExisting = true,
+    AppSettings settings = const AppSettings(),
   }) async {
     final updatedProfile = profile.copyWith(
       morningHour: morningHour,
@@ -301,6 +314,9 @@ class MedicineRepository {
           await _notificationScheduler.scheduleDailyDose(
             medicine: entry.medicine,
             schedule: entry.schedule,
+            reminderMode: settings.reminderMode,
+            languageCode: settings.languageCode,
+            profileName: updatedProfile.name,
           );
         }
       }
@@ -310,12 +326,14 @@ class MedicineRepository {
   }
 
   /// Updates a single medicine's reminder time for [slot] and immediately
-  /// reschedules its daily local notification.
+  /// reschedules its daily local notification & automatic voice alarm.
   Future<void> updateMedicineSlotTime({
     required int medicineId,
     required DoseSlot slot,
     required int hour,
     required int minute,
+    AppSettings settings = const AppSettings(),
+    String? profileName,
   }) async {
     final updated = await _database.updateMedicineSlotTime(
       medicineId: medicineId,
@@ -332,6 +350,9 @@ class MedicineRepository {
     await _notificationScheduler.scheduleDailyDose(
       medicine: updated.medicine,
       schedule: updated.schedule,
+      reminderMode: settings.reminderMode,
+      languageCode: settings.languageCode,
+      profileName: profileName,
     );
   }
 
@@ -397,6 +418,9 @@ class MedicineRepository {
 
     return nextStatus;
   }
+
+  Future<Medicine?> getMedicineById(int medicineId) =>
+      _database.getMedicineById(medicineId);
 
   /// Updates an existing medicine's editable metadata (e.g., pill strip photo,
   /// stock count, low-stock threshold, or notes).

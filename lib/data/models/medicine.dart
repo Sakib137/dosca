@@ -10,6 +10,7 @@ class Medicine {
     this.id,
     this.profileId = Profile.defaultProfileId,
     required this.name,
+    this.banglaName = '',
     required this.morning,
     required this.afternoon,
     required this.night,
@@ -27,6 +28,9 @@ class Medicine {
   final int? id;
   final int profileId;
   final String name;
+
+  /// Phonetic Bangla name used by offline TTS for natural Bangla pronunciation.
+  final String banglaName;
   final int morning;
   final int afternoon;
   final int night;
@@ -50,6 +54,15 @@ class Medicine {
   bool get isStockTracked => stockCount > 0;
   bool get isLowStock => stockCount > 0 && stockCount <= lowStockThreshold;
   String get dosagePattern => '$morning+$afternoon+$night';
+
+  /// Returns the natural spoken name for [languageCode] (`'bn'` prefers
+  /// phonetic [banglaName] when available, otherwise falls back to [name]).
+  String spokenNameFor(String languageCode) {
+    if (languageCode == 'bn' && banglaName.trim().isNotEmpty) {
+      return banglaName.trim();
+    }
+    return name;
+  }
 
   List<DoseSlot> get activeSlots => [
     if (morning == 1) DoseSlot.morning,
@@ -98,6 +111,7 @@ class Medicine {
     return Medicine(
       profileId: profileId,
       name: draft.name.trim(),
+      banglaName: draft.banglaName.trim(),
       morning: draft.morning > 0 ? 1 : 0,
       afternoon: draft.afternoon > 0 ? 1 : 0,
       night: draft.night > 0 ? 1 : 0,
@@ -127,6 +141,7 @@ class Medicine {
       id: map['id'] as int?,
       profileId: map['profile_id'] as int? ?? Profile.defaultProfileId,
       name: map['name'] as String,
+      banglaName: (map['bangla_name'] as String? ?? '').trim(),
       morning: (map['morning'] as int? ?? 0) > 0 ? 1 : 0,
       afternoon: (map['afternoon'] as int? ?? 0) > 0 ? 1 : 0,
       night: (map['night'] as int? ?? 0) > 0 ? 1 : 0,
@@ -153,6 +168,7 @@ class Medicine {
       if (id != null) 'id': id,
       'profile_id': profileId,
       'name': name,
+      'bangla_name': banglaName,
       'morning': morning,
       'afternoon': afternoon,
       'night': night,
@@ -172,6 +188,7 @@ class Medicine {
     int? id,
     int? profileId,
     String? name,
+    String? banglaName,
     int? morning,
     int? afternoon,
     int? night,
@@ -190,6 +207,7 @@ class Medicine {
       id: id ?? this.id,
       profileId: profileId ?? this.profileId,
       name: name ?? this.name,
+      banglaName: banglaName ?? this.banglaName,
       morning: morning ?? this.morning,
       afternoon: afternoon ?? this.afternoon,
       night: night ?? this.night,

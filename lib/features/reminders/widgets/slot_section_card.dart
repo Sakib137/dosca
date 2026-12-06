@@ -22,6 +22,7 @@ class SlotSectionCard extends StatelessWidget {
     this.onEditDoseTime,
     this.onPreviewPillImage,
     this.onEditMedicine,
+    this.onSpeakDose,
   });
 
   final DoseSlot slot;
@@ -36,6 +37,7 @@ class SlotSectionCard extends StatelessWidget {
   final void Function(TodayDoseItem item)? onEditDoseTime;
   final ValueChanged<String>? onPreviewPillImage;
   final void Function(TodayDoseItem item)? onEditMedicine;
+  final void Function(TodayDoseItem item)? onSpeakDose;
 
   @override
   Widget build(BuildContext context) {
@@ -215,6 +217,9 @@ class SlotSectionCard extends StatelessWidget {
                 onEditTime: onEditDoseTime == null
                     ? null
                     : () => onEditDoseTime!(item),
+                onSpeakDose: onSpeakDose == null
+                    ? null
+                    : () => onSpeakDose!(item),
               );
             },
           ),

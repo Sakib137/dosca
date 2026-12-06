@@ -10,6 +10,7 @@ import '../core/services/image_capture_service.dart';
 import '../core/services/notification_service.dart';
 import '../core/services/pdf_summary_service.dart';
 import '../core/services/settings_service.dart';
+import '../core/services/voice_reminder_service.dart';
 import '../data/models/dose_slot.dart';
 import '../data/models/profile.dart';
 import '../data/repositories/medicine_repository.dart';
@@ -22,6 +23,12 @@ final appDatabaseProvider = Provider<MedicineStorage>((ref) {
 
 final notificationSchedulerProvider = Provider<NotificationScheduler>((ref) {
   return LocalNotificationService();
+});
+
+final voiceSpeakerProvider = Provider<VoiceSpeaker>((ref) {
+  final service = VoiceReminderService();
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 final geminiPrescriptionServiceProvider = Provider<GeminiPrescriptionService>((
@@ -74,6 +81,15 @@ class SettingsNotifier extends Notifier<AppSettings> {
     final next = state.copyWith(languageCode: normalized);
     state = next;
     await ref.read(settingsServiceProvider).save(next);
+    await ref
+        .read(medicineRepositoryProvider)
+        .rescheduleAllActiveReminders(next);
+  }
+
+  Future<void> updateReminderMode(ReminderMode mode) async {
+    if (state.reminderMode == mode) return;
+    final next = state.copyWith(reminderMode: mode);
+    await _saveAndRescheduleAll(next);
   }
 
   Future<void> updateSlotTime({
@@ -107,6 +123,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
   Future<void> resetAlarmTimesToDefaults() async {
     final next = AppSettings(
       languageCode: state.languageCode,
+      reminderMode: state.reminderMode,
       beforeMealOffsetMinutes: 30,
     );
     await _saveAndRescheduleAll(next);
@@ -189,6 +206,7 @@ class ProfilesNotifier extends AsyncNotifier<List<Profile>> {
     bool applyToExisting = true,
   }) async {
     final repository = ref.read(medicineRepositoryProvider);
+    final currentSettings = ref.read(settingsProvider);
     final updated = await repository.updateProfileReminderTimes(
       profile: profile,
       morningHour: morningHour,
@@ -198,6 +216,7 @@ class ProfilesNotifier extends AsyncNotifier<List<Profile>> {
       nightHour: nightHour,
       nightMinute: nightMinute,
       applyToExisting: applyToExisting,
+      settings: currentSettings,
     );
     final updatedList = await repository.getProfiles();
     state = AsyncData(updatedList);

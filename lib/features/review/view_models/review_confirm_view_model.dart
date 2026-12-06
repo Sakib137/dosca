@@ -95,6 +95,10 @@ class ReviewConfirmViewModel extends Notifier<ReviewConfirmState> {
     _updateItem(localId, (item) => item.copyWith(name: name));
   }
 
+  void updateBanglaName(String localId, String banglaName) {
+    _updateItem(localId, (item) => item.copyWith(banglaName: banglaName));
+  }
+
   void toggleSlot(String localId, DoseSlot slot) {
     _updateItem(localId, (item) {
       return switch (slot) {

@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:dosca/core/constants/reminder_defaults.dart';
 import 'package:dosca/core/database/app_database.dart';
 import 'package:dosca/core/services/notification_service.dart';
 import 'package:dosca/core/services/settings_service.dart';
+import 'package:dosca/core/services/voice_reminder_service.dart';
 import 'package:dosca/data/models/dose_log.dart';
 import 'package:dosca/data/models/dose_slot.dart';
 import 'package:dosca/data/models/medicine.dart';
@@ -333,6 +336,7 @@ class InMemoryMedicineStorage implements MedicineStorage {
         _medicineRows[i] = {
           ..._medicineRows[i],
           'name': medicine.name.trim(),
+          'bangla_name': medicine.banglaName.trim(),
           'pill_image_path': medicine.pillImagePath,
           'stock_count': medicine.stockCount < 0 ? 0 : medicine.stockCount,
           'low_stock_threshold': medicine.lowStockThreshold < 1
@@ -479,11 +483,30 @@ class InMemoryMedicineStorage implements MedicineStorage {
 }
 
 class FakeNotificationScheduler implements NotificationScheduler {
+  final StreamController<String> _tapController =
+      StreamController<String>.broadcast();
   final List<(Medicine, DoseSchedule)> scheduled = [];
+  final List<(ReminderMode, String)> scheduledModes = [];
   final List<(Medicine, String?)> lowStockAlerts = [];
   final List<int> cancelledIds = [];
   int permissionRequests = 0;
   int cancelAllCalls = 0;
+  String? initialLaunchPayload;
+
+  @override
+  Stream<String> get onNotificationTap => _tapController.stream;
+
+  @override
+  String? consumeInitialLaunchPayload() {
+    final payload = initialLaunchPayload;
+    initialLaunchPayload = null;
+    return payload;
+  }
+
+  /// Simulates the user tapping a reminder notification with [payload].
+  void emitNotificationTap(String payload) {
+    _tapController.add(payload);
+  }
 
   @override
   Future<void> initialize() async {}
@@ -498,8 +521,12 @@ class FakeNotificationScheduler implements NotificationScheduler {
   Future<void> scheduleDailyDose({
     required Medicine medicine,
     required DoseSchedule schedule,
+    ReminderMode reminderMode = ReminderMode.both,
+    String languageCode = 'en',
+    String? profileName,
   }) async {
     scheduled.add((medicine, schedule));
+    scheduledModes.add((reminderMode, languageCode));
   }
 
   @override
@@ -524,4 +551,47 @@ class FakeNotificationScheduler implements NotificationScheduler {
   Future<void> cancelAllNotifications() async {
     cancelAllCalls++;
   }
+}
+
+class FakeVoiceSpeaker implements VoiceSpeaker {
+  final List<(String text, String languageCode)> spokenUtterances = [];
+  int stopCalls = 0;
+
+  @override
+  Future<SpeakResult> speak(
+    String text, {
+    required String languageCode,
+    String? fallbackText,
+  }) async {
+    spokenUtterances.add((text, languageCode));
+    return const SpeakResult(ok: true);
+  }
+
+  @override
+  Future<SpeakResult> speakMedicineDose({
+    required Medicine medicine,
+    required DoseSlot slot,
+    required String languageCode,
+    String? profileName,
+  }) async {
+    final text = VoiceReminderService.buildSpokenDoseText(
+      medicine: medicine,
+      slot: slot,
+      languageCode: languageCode,
+      profileName: profileName,
+    );
+    spokenUtterances.add((text, languageCode));
+    return const SpeakResult(ok: true);
+  }
+
+  @override
+  Future<void> openSystemTtsSettings() async {}
+
+  @override
+  Future<void> stop() async {
+    stopCalls++;
+  }
+
+  @override
+  Future<void> dispose() async {}
 }

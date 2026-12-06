@@ -24,6 +24,7 @@ void main() {
           'medicines': [
             {
               'name': 'Sergel 20mg',
+              'bangla_name': 'সার্জেল ২০ মিলিগ্রাম',
               'morning': 1,
               'afternoon': 0,
               'night': 1,
@@ -34,6 +35,7 @@ void main() {
             },
             {
               'name': 'Bizoran 5/20',
+              'bangla_name': 'বিজোরান ৫/২০',
               'morning': 1,
               'afternoon': 0,
               'night': 0,
@@ -85,6 +87,7 @@ void main() {
 
       expect(extracted.length, 2);
       expect(extracted[0].name, 'Sergel 20mg');
+      expect(extracted[0].banglaName, 'সার্জেল ২০ মিলিগ্রাম');
       expect(extracted[0].dosagePattern, '1+0+1');
       expect(extracted[0].mealRelation, MealRelation.beforeMeal);
       expect(extracted[0].durationDays, 14);

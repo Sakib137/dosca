@@ -189,6 +189,15 @@ class ReviewConfirmScreen extends ConsumerWidget {
                         state.medicines[i].localId,
                         val,
                       ),
+                      onBanglaNameChanged: (val) => viewModel.updateBanglaName(
+                        state.medicines[i].localId,
+                        val,
+                      ),
+                      onPreviewBanglaVoice: (text) {
+                        ref
+                            .read(voiceSpeakerProvider)
+                            .speak(text, languageCode: 'bn');
+                      },
                       onToggleSlot: (slot) => viewModel.toggleSlot(
                         state.medicines[i].localId,
                         slot,

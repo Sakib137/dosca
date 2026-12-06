@@ -35,6 +35,10 @@ class AppStrings {
 
   // --- Core Navigation & Home ---
   String get todaysReminders => _t("Today's Reminders", 'আজকের ওষুধের রিমাইন্ডার');
+  String get splashTagline => _t(
+    'Offline Prescription & Medicine Reminder',
+    'অফলাইন প্রেসক্রিপশন ও ওষুধের রিমাইন্ডার',
+  );
   String get allSlots => _t('All', 'সবগুলো');
   String get nowBadge => _t('Now', 'এখন');
   String get dailyProgress => _t('Daily Progress', 'আজকের অগ্রগতি');
@@ -281,5 +285,43 @@ class AppStrings {
   String get invalidBackupFile => _t(
     'Invalid or corrupted backup file. Please choose a valid Dosca JSON backup.',
     'অকার্যকর বা নষ্ট ব্যাকআপ ফাইল। সঠিক JSON ব্যাকআপ ফাইল বাছাই করুন।',
+  );
+
+  // --- Offline Voice / TTS & Reminder Mode ---
+  String get reminderModeSection => _t('Reminder Mode', 'রিমাইন্ডার মোড');
+  String get reminderModeSubtitle => _t(
+    'Choose how reminders alert you. Voice is generated offline from your saved medicines (no recording needed).',
+    'রিমাইন্ডার কীভাবে কাজ করবে তা বেছে নিন। সংরক্ষিত ওষুধ থেকে অফলাইনে স্বয়ংক্রিয়ভাবে ভয়েস তৈরি হয়।',
+  );
+  String get messageOnly => _t('Message Only', 'শুধু মেসেজ');
+  String get messageOnlyDesc => _t(
+    'Standard text notifications only',
+    'শুধুমাত্র সাধারণ টেক্সট নোটিফিকেশন',
+  );
+  String get voiceOnly => _t('Voice Only', 'শুধু ভয়েস');
+  String get voiceOnlyDesc => _t(
+    'Speaks aloud automatically at reminder time (no tap needed)',
+    'সময়ে হলেই নিজে থেকে ভয়েসে বলবে (ট্যাপ করার প্রয়োজন নেই)',
+  );
+  String get bothMode => _t('Both', 'উভয়ই');
+  String get bothModeDesc => _t(
+    'Shows notification and speaks aloud automatically at reminder time',
+    'নোটিফিকেশন দেখাবে এবং সময় হলেই নিজে থেকে ভয়েসে বলবে',
+  );
+  String get testVoice => _t('Test Voice', 'ভয়েস পরীক্ষা করুন');
+  String get banglaVoiceFallbackNotice => _t(
+    'Bangla TTS voice pack is not installed on this phone, so English was spoken. Tap Install to add Bangla voice.',
+    'এই ফোনে বাংলা ভয়েস প্যাক ইনস্টল করা নেই, তাই ইংরেজিতে বলা হয়েছে। বাংলা ভয়েস যোগ করতে সেটিংসে যান।',
+  );
+  String get installBanglaVoiceAction => _t('TTS Settings', 'ভয়েস সেটিংস');
+  String get speakReminderTooltip =>
+      _t('Listen to medicine reminder', 'ওষুধের রিমাইন্ডার শুনুন');
+  String get banglaPronunciationLabel =>
+      _t('Bangla Pronunciation (optional)', 'বাংলা উচ্চারণ (ভয়েসের জন্য)');
+  String get banglaPronunciationHint =>
+      _t('e.g., নাপা এক্সট্রা ৫০০ মিলিগ্রাম', 'যেমন: নাপা এক্সট্রা ৫০০ মিলিগ্রাম');
+  String get reminderModeUpdated => _t(
+    'Reminder mode updated and active notifications refreshed.',
+    'রিমাইন্ডার মোড আপডেট এবং সক্রিয় নোটিফিকেশন পুনরায় সেট করা হয়েছে।',
   );
 }

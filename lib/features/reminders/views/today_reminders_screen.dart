@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import '../../../app/providers.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../core/constants/reminder_defaults.dart';
 import '../../../core/localization/app_strings.dart';
+import '../../../core/services/notification_service.dart';
 import '../../../data/models/dose_slot.dart';
 import '../../../data/models/medicine.dart';
 import '../../../data/models/profile.dart';
@@ -35,10 +37,77 @@ class TodayRemindersScreen extends ConsumerStatefulWidget {
 
 class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
   bool _isExportingPdf = false;
+  StreamSubscription<String>? _notificationTapSub;
 
   /// `null` shows all slots with medicines; selecting a specific [DoseSlot]
   /// focuses the list on just Morning, Afternoon, or Night.
   DoseSlot? _selectedSlotFilter;
+
+  @override
+  void initState() {
+    super.initState();
+    final scheduler = ref.read(notificationSchedulerProvider);
+    _notificationTapSub = scheduler.onNotificationTap.listen(
+      _handleNotificationTapPayload,
+    );
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final launchPayload = scheduler.consumeInitialLaunchPayload();
+      if (launchPayload != null) {
+        _handleNotificationTapPayload(launchPayload);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _notificationTapSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _handleNotificationTapPayload(String payload) async {
+    final parsed = LocalNotificationService.parseDosePayload(payload);
+    if (parsed == null) return;
+
+    final settings = ref.read(settingsProvider);
+    if (!settings.reminderMode.isVoiceEnabled) return;
+
+    final repository = ref.read(medicineRepositoryProvider);
+    final medicine = await repository.getMedicineById(parsed.medicineId);
+    if (medicine == null || !mounted) return;
+
+    // Switch to the medicine's family profile so the user sees the matching card.
+    ref.read(activeProfileIdProvider.notifier).selectProfile(medicine.profileId);
+
+    final profiles = await repository.getProfiles();
+    final profileName = profiles
+        .where((p) => p.id == medicine.profileId)
+        .map((p) => p.name)
+        .firstOrNull;
+
+    await ref
+        .read(voiceSpeakerProvider)
+        .speakMedicineDose(
+          medicine: medicine,
+          slot: parsed.slot,
+          languageCode: settings.languageCode,
+          profileName: profileName,
+        );
+  }
+
+  Future<void> _speakDoseItem(TodayDoseItem item) async {
+    final settings = ref.read(settingsProvider);
+    final activeProfile = ref.read(activeProfileProvider);
+    await ref
+        .read(voiceSpeakerProvider)
+        .speakMedicineDose(
+          medicine: item.medicine,
+          slot: item.slot,
+          languageCode: settings.languageCode,
+          profileName: activeProfile.name,
+        );
+  }
 
   DoseSlot _currentTimeOfDaySlot(DateTime now) {
     if (now.hour < 12) return DoseSlot.morning;
@@ -52,6 +121,7 @@ class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
     final profilesAsync = ref.watch(profilesProvider);
     final activeProfileId = ref.watch(activeProfileIdProvider);
     final activeProfile = ref.watch(activeProfileProvider);
+    final settings = ref.watch(settingsProvider);
     final s = ref.watch(appStringsProvider);
     final snapshotData = scheduleAsync.asData?.value;
     final hasLowStock = snapshotData?.hasLowStock ?? false;
@@ -184,6 +254,9 @@ class _TodayRemindersScreenState extends ConsumerState<TodayRemindersScreen> {
                 onEditMedicine: (item) => _showEditMedicineDialog(item.medicine),
                 onEditSlotTime: () => _showReminderTimesDialog(activeProfile),
                 onEditDoseTime: _pickIndividualDoseTime,
+                onSpeakDose: settings.reminderMode.isVoiceEnabled
+                    ? _speakDoseItem
+                    : null,
                 onShareRefillList: () => _shareRefillList(snapshot),
               ),
             ),
@@ -659,6 +732,7 @@ class _RemindersBody extends ConsumerWidget {
     required this.onEditMedicine,
     required this.onEditSlotTime,
     required this.onEditDoseTime,
+    this.onSpeakDose,
     required this.onShareRefillList,
   });
 
@@ -674,6 +748,7 @@ class _RemindersBody extends ConsumerWidget {
   final Future<void> Function(TodayDoseItem item) onEditMedicine;
   final VoidCallback onEditSlotTime;
   final Future<void> Function(TodayDoseItem item) onEditDoseTime;
+  final Future<void> Function(TodayDoseItem item)? onSpeakDose;
   final VoidCallback onShareRefillList;
 
   @override
@@ -857,6 +932,7 @@ class _RemindersBody extends ConsumerWidget {
               onStopMedicine: onStopMedicine,
               onPreviewPillImage: onPreviewPillImage,
               onEditMedicine: onEditMedicine,
+              onSpeakDose: onSpeakDose,
             ),
             const SizedBox(height: 18),
           ],

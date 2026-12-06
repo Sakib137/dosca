@@ -12,10 +12,14 @@ import 'package:dosca/features/scan/views/scan_crop_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fakes.dart';
 
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
   testWidgets(
     'Home screen renders empty state and opens Scan & Crop screen with privacy helper text',
     (tester) async {
@@ -31,6 +35,13 @@ void main() {
           child: const DoscaApp(),
         ),
       );
+      // Splash screen renders Dosca branding on startup before transitioning to Home.
+      expect(find.text('Dosca'), findsOneWidget);
+      expect(
+        find.text('Offline Prescription & Medicine Reminder'),
+        findsOneWidget,
+      );
+
       await tester.pumpAndSettle();
 
       expect(find.text("Today's Reminders"), findsOneWidget);
@@ -251,15 +262,21 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Settings'), findsOneWidget);
-      expect(find.text('Alarm Times'), findsOneWidget);
+      expect(find.text('Reminder Mode'), findsOneWidget);
+      expect(find.text('Message Only'), findsOneWidget);
+      expect(find.text('Voice Only'), findsOneWidget);
+      expect(find.text('Both'), findsOneWidget);
 
       await tester.tap(find.byType(Switch));
       await tester.pumpAndSettle();
 
       expect(find.text('সেটিংস'), findsOneWidget);
-      expect(find.text('অ্যালার্মের সময়'), findsOneWidget);
+      expect(find.text('রিমাইন্ডার মোড'), findsOneWidget);
 
-      // Scroll down to verify Backup & Restore card is also translated live.
+      // Scroll down to verify Alarm Times and Backup & Restore cards translate live.
+      await tester.drag(find.byType(ListView), const Offset(0, -450));
+      await tester.pumpAndSettle();
+      expect(find.text('অ্যালার্মের সময়'), findsOneWidget);
       await tester.drag(find.byType(ListView), const Offset(0, -450));
       await tester.pumpAndSettle();
       expect(find.text('ব্যাকআপ ও রিস্টোর'), findsOneWidget);
@@ -270,6 +287,71 @@ void main() {
 
       expect(find.text('আজকের ওষুধের রিমাইন্ডার'), findsOneWidget);
       expect(find.text('খাওয়া হয়েছে'), findsAtLeastNWidgets(1));
+    },
+  );
+
+  testWidgets(
+    'Per-card speaker button and Tap-to-Speak notification speak phonetic bangla_name and respect ReminderMode',
+    (tester) async {
+      final storage = InMemoryMedicineStorage();
+      final scheduler = FakeNotificationScheduler();
+      final speaker = FakeVoiceSpeaker();
+      final now = DateTime.now();
+
+      final savedEntries = await storage.insertMedicinesWithSchedules([
+        Medicine(
+          profileId: 1,
+          name: 'Sergel 20mg',
+          banglaName: 'সার্জেল ২০ মিলিগ্রাম',
+          morning: 1,
+          afternoon: 0,
+          night: 0,
+          mealRelation: MealRelation.beforeMeal,
+          durationDays: 14,
+          startDate: ReminderDefaults.formatDateKey(now),
+          createdAt: now,
+        ),
+      ]);
+      final medId = savedEntries.single.medicine.id!;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(storage),
+            notificationSchedulerProvider.overrideWithValue(scheduler),
+            voiceSpeakerProvider.overrideWithValue(speaker),
+          ],
+          child: const DoscaApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Default mode is Both -> per-card speaker button is visible and speaks on tap.
+      final speakerFinder = find.byTooltip('Listen to medicine reminder');
+      expect(speakerFinder, findsOneWidget);
+      await tester.tap(speakerFinder);
+      await tester.pumpAndSettle();
+
+      expect(speaker.spokenUtterances.length, 1);
+      expect(speaker.spokenUtterances.last.$1, contains('Sergel 20mg'));
+
+      // Tap-to-Speak notification payload speaks automatically when voice is enabled.
+      scheduler.emitNotificationTap('$medId:morning');
+      await tester.pumpAndSettle();
+      expect(speaker.spokenUtterances.length, 2);
+
+      // Switch to Message Only in Settings -> hides speaker button & suppresses Tap-to-Speak.
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Message Only'));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Listen to medicine reminder'), findsNothing);
+      scheduler.emitNotificationTap('$medId:morning');
+      await tester.pumpAndSettle();
+      expect(speaker.spokenUtterances.length, 2);
     },
   );
 }

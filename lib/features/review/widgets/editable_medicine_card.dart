@@ -24,6 +24,8 @@ class EditableMedicineCard extends StatefulWidget {
     this.settings = const AppSettings(),
     this.strings = const AppStrings('en'),
     required this.onNameChanged,
+    this.onBanglaNameChanged,
+    this.onPreviewBanglaVoice,
     required this.onToggleSlot,
     required this.onSlotTimeChanged,
     required this.onMealRelationChanged,
@@ -42,6 +44,8 @@ class EditableMedicineCard extends StatefulWidget {
   final AppSettings settings;
   final AppStrings strings;
   final ValueChanged<String> onNameChanged;
+  final ValueChanged<String>? onBanglaNameChanged;
+  final ValueChanged<String>? onPreviewBanglaVoice;
   final ValueChanged<DoseSlot> onToggleSlot;
   final void Function(DoseSlot slot, int hour, int minute) onSlotTimeChanged;
   final ValueChanged<MealRelation> onMealRelationChanged;
@@ -59,6 +63,7 @@ class EditableMedicineCard extends StatefulWidget {
 
 class _EditableMedicineCardState extends State<EditableMedicineCard> {
   late final TextEditingController _nameController;
+  late final TextEditingController _banglaNameController;
   late final TextEditingController _durationController;
   late final TextEditingController _stockController;
   late final TextEditingController _notesController;
@@ -67,6 +72,9 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
   void initState() {
     super.initState();
     _nameController = TextEditingController(text: widget.medicine.name);
+    _banglaNameController = TextEditingController(
+      text: widget.medicine.banglaName,
+    );
     _durationController = TextEditingController(
       text: widget.medicine.durationDays == 0
           ? ''
@@ -103,6 +111,7 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
   @override
   void dispose() {
     _nameController.dispose();
+    _banglaNameController.dispose();
     _durationController.dispose();
     _stockController.dispose();
     _notesController.dispose();
@@ -259,6 +268,31 @@ class _EditableMedicineCardState extends State<EditableMedicineCard> {
                 hintText: s.medicineNameHint,
               ),
               onChanged: widget.onNameChanged,
+            ),
+            const SizedBox(height: 10),
+
+            // 1b. Phonetic Bangla Pronunciation for natural Bangla TTS
+            TextField(
+              controller: _banglaNameController,
+              decoration: InputDecoration(
+                labelText: s.banglaPronunciationLabel,
+                hintText: s.banglaPronunciationHint,
+                suffixIcon: widget.onPreviewBanglaVoice == null
+                    ? null
+                    : IconButton(
+                        tooltip: s.speakReminderTooltip,
+                        icon: const Icon(Icons.volume_up_outlined, size: 20),
+                        onPressed: () {
+                          final sample = _banglaNameController.text.trim();
+                          final fallback = _nameController.text.trim();
+                          final spoken = sample.isNotEmpty ? sample : fallback;
+                          if (spoken.isNotEmpty) {
+                            widget.onPreviewBanglaVoice!(spoken);
+                          }
+                        },
+                      ),
+              ),
+              onChanged: widget.onBanglaNameChanged,
             ),
             const SizedBox(height: 14),
 

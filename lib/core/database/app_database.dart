@@ -108,7 +108,7 @@ class AppDatabase implements MedicineStorage {
   });
 
   static const String _databaseName = 'dosca_reminders.db';
-  static const int _databaseVersion = 3;
+  static const int _databaseVersion = 4;
 
   static const String profilesTable = 'profiles';
   static const String medicinesTable = 'medicines';
@@ -176,6 +176,7 @@ class AppDatabase implements MedicineStorage {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         profile_id INTEGER NOT NULL DEFAULT 1,
         name TEXT NOT NULL,
+        bangla_name TEXT NOT NULL DEFAULT '',
         morning INTEGER NOT NULL DEFAULT 0 CHECK (morning IN (0, 1)),
         afternoon INTEGER NOT NULL DEFAULT 0 CHECK (afternoon IN (0, 1)),
         night INTEGER NOT NULL DEFAULT 0 CHECK (night IN (0, 1)),
@@ -303,6 +304,15 @@ class AppDatabase implements MedicineStorage {
       if (!profileColumns.contains('night_minute')) {
         await db.execute(
           'ALTER TABLE $profilesTable ADD COLUMN night_minute INTEGER NOT NULL DEFAULT ${ReminderDefaults.nightMinute}',
+        );
+      }
+    }
+
+    if (oldVersion < 4) {
+      final medicineColumns = await _getTableColumns(db, medicinesTable);
+      if (!medicineColumns.contains('bangla_name')) {
+        await db.execute(
+          "ALTER TABLE $medicinesTable ADD COLUMN bangla_name TEXT NOT NULL DEFAULT ''",
         );
       }
     }
@@ -786,6 +796,7 @@ class AppDatabase implements MedicineStorage {
       medicinesTable,
       {
         'name': medicine.name.trim(),
+        'bangla_name': medicine.banglaName.trim(),
         'pill_image_path': medicine.pillImagePath,
         'stock_count': medicine.stockCount < 0 ? 0 : medicine.stockCount,
         'low_stock_threshold': medicine.lowStockThreshold < 1

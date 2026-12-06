@@ -5,6 +5,7 @@ import 'package:dosca/core/constants/reminder_defaults.dart';
 import 'package:dosca/core/services/backup_service.dart';
 import 'package:dosca/core/services/pdf_summary_service.dart';
 import 'package:dosca/core/services/settings_service.dart';
+import 'package:dosca/core/services/voice_reminder_service.dart';
 import 'package:dosca/data/models/dose_log.dart';
 import 'package:dosca/data/models/dose_slot.dart';
 import 'package:dosca/data/models/extracted_medicine.dart';
@@ -657,6 +658,51 @@ void main() {
       expect(restoredSnap.totalDoses, 2);
       expect(restoredSnap.takenDoses, 1);
       expect(scheduler.cancelAllCalls, greaterThanOrEqualTo(1));
+    },
+  );
+
+  test(
+    'builds natural English and phonetic Bangla spoken reminder sentences using bangla_name',
+    () async {
+      final today = DateTime(2026, 12, 6);
+      await repository.saveAndScheduleMedicines(
+        const [
+          ExtractedMedicine(
+            localId: 'v1',
+            name: 'Sergel 20mg',
+            banglaName: 'সার্জেল ২০ মিলিগ্রাম',
+            morning: 1,
+            afternoon: 0,
+            night: 0,
+            mealRelation: MealRelation.beforeMeal,
+            durationDays: 14,
+            confidence: ExtractionConfidence.high,
+          ),
+        ],
+        startDate: today,
+      );
+
+      final saved = (await repository.getActiveMedicinesForProfile(1)).single;
+      expect(saved.banglaName, 'সার্জেল ২০ মিলিগ্রাম');
+
+      final banglaSpeech = VoiceReminderService.buildSpokenDoseText(
+        medicine: saved,
+        slot: DoseSlot.morning,
+        languageCode: 'bn',
+        profileName: 'আব্বু',
+      );
+      expect(
+        banglaSpeech,
+        'আব্বু-এর সকালের ওষুধ: সার্জেল ২০ মিলিগ্রাম, খাবার আগে।',
+      );
+
+      final englishSpeech = VoiceReminderService.buildSpokenDoseText(
+        medicine: saved,
+        slot: DoseSlot.morning,
+        languageCode: 'en',
+        profileName: 'Self',
+      );
+      expect(englishSpeech, 'Morning medicine: Sergel 20mg, before meal.');
     },
   );
 }
